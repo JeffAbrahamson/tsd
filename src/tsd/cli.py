@@ -6,6 +6,7 @@
 import datetime
 import getopt
 import os
+import shlex
 import stat
 from pathlib import Path
 import subprocess
@@ -21,7 +22,7 @@ CONFIG_SUBPATH = Path("tsd") / "config"
 SERIES_DIR_HELP = (
     "Series files are read from $TSD_DIR if set, else from series_dir in "
     "$XDG_CONFIG_HOME/tsd/config (default: ~/.config/tsd/config), "
-    "else from ~/tsd."
+    "else from ~/tsd. That directory must already exist."
 )
 
 
@@ -165,16 +166,16 @@ def list_commands():
     return commands
 
 
-def tsd_dir_problem(series_dir):
-    """Explain why a series directory set by $TSD_DIR is unusable.
+def series_dir_problem(series_dir, source):
+    """Explain why the series directory is unusable and what to do.
 
-    Return None when $TSD_DIR is unset or names an existing directory.
+    source says where the directory came from, as recorded by
+    get_config().  Return None when the directory exists.
     """
-    if not os.environ.get("TSD_DIR"):
-        return None
-    # Strip get_config()'s trailing separator: stat("file/") fails with
+    # abspath() makes the mkdir hint work from any directory, and drops
+    # get_config()'s trailing separator: stat("file/") fails with
     # ENOTDIR, which would misreport a regular file as inaccessible.
-    path = str(series_dir).rstrip(os.sep) or os.sep
+    path = os.path.abspath(str(series_dir))
     try:
         mode = os.stat(path).st_mode
     except FileNotFoundError:
@@ -185,12 +186,28 @@ def tsd_dir_problem(series_dir):
         if stat.S_ISDIR(mode):
             return None
         reason = "is not a directory"
-    return f"Series directory {path!r} {reason} (it was set by $TSD_DIR)."
+    lines = [f"Series directory {path!r} {reason} ({source})."]
+    if reason == "does not exist":
+        lines.append(
+            "To keep series there, create it: "
+            f"mkdir -p -m 700 {shlex.quote(path)}"
+        )
+    if os.environ.get("TSD_DIR"):
+        # $TSD_DIR overrides the config, so editing series_dir won't help.
+        lines.append("To use another directory, change or unset $TSD_DIR.")
+    else:
+        lines.append(
+            f"To use another directory, set series_dir in "
+            f"{config_file_name()} or $TSD_DIR."
+        )
+    return "\n".join(lines)
 
 
-def require_tsd_dir(series_dir):
-    """Exit with an explanation if $TSD_DIR names an unusable directory."""
-    problem = tsd_dir_problem(series_dir)
+def require_series_dir():
+    """Exit with an explanation if the series directory is unusable."""
+    problem = series_dir_problem(
+        G_CONFIG["series_dir"], G_CONFIG["series_dir_source"]
+    )
     if problem:
         sys.exit(problem)
 
@@ -198,20 +215,9 @@ def require_tsd_dir(series_dir):
 def series_dir_name():
     """Return the name of the series directory."""
     series_dir = G_CONFIG["series_dir"]
-    # $TSD_DIR is usually a one-off override, so a missing one is more
-    # likely a typo than a directory to create.
-    require_tsd_dir(series_dir)
-    if not os.path.exists(series_dir):
-        try:
-            os.mkdir(series_dir, 0o700)
-        except OSError as err:
-            print(
-                "Failed to create directory for data series: {0}".format(
-                    series_dir
-                )
-            )
-            print(err)
-            sys.exit(1)
+    # Never create it: a mistyped command on a machine not meant to hold
+    # series would otherwise start keeping data in an unintended place.
+    require_series_dir()
     perms = os.stat(series_dir)
     if not G_CONFIG.get("testing") and perms.st_mode & 0o777 != 0o700:
         sys.stderr.write(
@@ -405,11 +411,30 @@ def get_config():
         "series_dir": str(home / "tsd") + os.sep,
         "testing": 0,
     }
-    config.update(_get_config(config_file_name()))
+    user_config = _get_config(config_file_name())
+    # An empty value would otherwise become "/".
+    empty_series_dir = user_config.get("series_dir") == ""
+    if empty_series_dir:
+        del user_config["series_dir"]
+    config.update(user_config)
     # Cast what we can
     config["testing"] = bool(config["testing"])
     if os.environ.get("TSD_DIR"):
         config["series_dir"] = os.environ["TSD_DIR"]
+        config["series_dir_source"] = "it was set by $TSD_DIR"
+    elif "series_dir" in user_config:
+        config["series_dir_source"] = (
+            f"it was set by series_dir in {config_file_name()}"
+        )
+    elif empty_series_dir:
+        config["series_dir_source"] = (
+            f"it is the default; series_dir in {config_file_name()} is "
+            "empty and $TSD_DIR is not set"
+        )
+    else:
+        config["series_dir_source"] = (
+            "it is the default; neither $TSD_DIR nor series_dir is set"
+        )
     series_dir = os.path.expandvars(os.path.expanduser(config["series_dir"]))
     config["series_dir"] = series_dir.rstrip(os.sep) + os.sep
     global G_CONFIG

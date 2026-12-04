@@ -261,7 +261,9 @@ def run(args: argparse.Namespace) -> int:
     first_day = args.day if args.no_habit_threshold_check else history_start
     prefixes = equivalence_prefixes(config)
     try:
-        problem = tsd_cli.tsd_dir_problem(series_dir)
+        problem = tsd_cli.series_dir_problem(
+            series_dir, config["series_dir_source"]
+        )
         if problem:
             raise RuntimeError(problem)
         entries = read_entries(series_dir, first_day, args.day)

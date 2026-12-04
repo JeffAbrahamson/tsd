@@ -208,7 +208,7 @@ def resolve_tsd_dir() -> Path:
     """Return the directory holding TSD files."""
 
     tsd_cli.get_config()
-    tsd_cli.require_tsd_dir(tsd_cli.G_CONFIG["series_dir"])
+    tsd_cli.require_series_dir()
     return Path(tsd_cli.G_CONFIG["series_dir"])
 
 

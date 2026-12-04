@@ -3,6 +3,7 @@
 """Unit test functions in tsd.py."""
 
 import os
+import shlex
 import shutil
 import sys
 import unittest
@@ -158,8 +159,9 @@ class TestTSD(unittest.TestCase):
         """A stat error other than ENOENT is reported, not called a typo."""
         os.environ["TSD_DIR"] = str(TMP_DIR / "plain-file" / "below")
         (TMP_DIR / "plain-file").write_text("", encoding="utf-8")
-        problem = tsd.tsd_dir_problem(os.environ["TSD_DIR"])
+        problem = tsd.series_dir_problem(os.environ["TSD_DIR"], "source")
         self.assertIn("cannot be accessed (Not a directory)", problem)
+        self.assertNotIn("mkdir", problem)
 
     def test_missing_tsd_dir_does_not_block_commands_list(self):
         """Completion's `tsd -C` needs no series directory."""
@@ -167,10 +169,76 @@ class TestTSD(unittest.TestCase):
         tsd.get_config()
         self.assertEqual(["config", "edit", "init"], tsd.list_commands())
 
-    def test_missing_config_series_dir_is_still_created(self):
-        """Only $TSD_DIR is refused; a configured directory is created."""
-        tsd.G_CONFIG["series_dir"] = str(TMP_DIR / "created") + os.sep
-        self.assertTrue(os.path.isdir(tsd.series_dir_name()))
+    def test_missing_config_series_dir_is_not_created(self):
+        """A configured directory is refused too, with what to do next."""
+        missing = str(TMP_DIR / "missing")
+        config_home = TMP_DIR / "config"
+        (config_home / "tsd").mkdir(parents=True)
+        config_file = config_home / "tsd" / "config"
+        config_file.write_text(f"series_dir={missing}\n", encoding="utf-8")
+        os.environ["XDG_CONFIG_HOME"] = str(config_home)
+        tsd.get_config()
+        with self.assertRaises(SystemExit) as raised:
+            tsd.series_dir_name()
+        self.assertEqual(
+            raised.exception.code,
+            f"Series directory {missing!r} does not exist "
+            f"(it was set by series_dir in {str(config_file)}).\n"
+            "To keep series there, create it: "
+            f"mkdir -p -m 700 {shlex.quote(missing)}\n"
+            f"To use another directory, set series_dir in {str(config_file)} "
+            "or $TSD_DIR.",
+        )
+        self.assertFalse(os.path.exists(missing))
+
+    def test_missing_tsd_dir_hint_does_not_suggest_config(self):
+        """Editing series_dir cannot help while $TSD_DIR overrides it."""
+        os.environ["TSD_DIR"] = "missing-relative"
+        tsd.get_config()
+        with self.assertRaises(SystemExit) as raised:
+            tsd.series_dir_name()
+        message = str(raised.exception.code)
+        self.assertIn(repr(os.path.abspath("missing-relative")), message)
+        self.assertIn("change or unset $TSD_DIR", message)
+        self.assertNotIn("series_dir", message)
+
+    def test_empty_series_dir_falls_back_to_default(self):
+        """`series_dir=` must not silently mean the filesystem root."""
+        config_home = TMP_DIR / "config"
+        (config_home / "tsd").mkdir(parents=True)
+        (config_home / "tsd" / "config").write_text(
+            "series_dir=\n", encoding="utf-8"
+        )
+        os.environ["XDG_CONFIG_HOME"] = str(config_home)
+        tsd.get_config()
+        self.assertEqual(
+            tsd.G_CONFIG["series_dir"], str(FIXTURES_HOME / "tsd") + os.sep
+        )
+        self.assertIn(
+            "is empty and $TSD_DIR is not set",
+            tsd.G_CONFIG["series_dir_source"],
+        )
+
+    def test_init_with_missing_series_dir_creates_nothing(self):
+        """`tsd x init` refuses rather than creating the directory."""
+        missing = TMP_DIR / "missing"
+        os.environ["TSD_DIR"] = str(missing)
+        tsd.get_config()
+        with self.assertRaises(SystemExit) as raised:
+            tsd.create_series("weight", False, False)
+        self.assertIn("mkdir -p -m 700", str(raised.exception.code))
+        self.assertFalse(missing.exists())
+
+    def test_missing_default_series_dir_names_its_source(self):
+        """The ~/tsd default is reported as the default."""
+        os.environ["HOME"] = str(TMP_DIR)
+        tsd.get_config()
+        with self.assertRaises(SystemExit) as raised:
+            tsd.series_dir_name()
+        message = str(raised.exception.code)
+        self.assertIn(f"{str(TMP_DIR / 'tsd')!r} does not exist", message)
+        self.assertIn("it is the default", message)
+        self.assertFalse((TMP_DIR / "tsd").exists())
 
     def test_series_dir_name(self):
         """Test series_dir_name()."""

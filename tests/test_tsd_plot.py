@@ -53,6 +53,7 @@ def test_resolve_tsd_dir_uses_config(tmp_path, monkeypatch):
     config_dir = tmp_path / "config" / "tsd"
     config_dir.mkdir(parents=True)
     series_dir = tmp_path / "series"
+    series_dir.mkdir()
     (config_dir / "config").write_text(
         f"series_dir={series_dir}\n", encoding="utf8"
     )
@@ -73,9 +74,9 @@ def test_missing_tsd_dir_reports_source(tmp_path, monkeypatch):
 
     with pytest.raises(SystemExit) as raised:
         main(["water"])
-    assert str(raised.value.code) == (
+    assert str(raised.value.code).startswith(
         f"Series directory {str(missing)!r} does not exist "
-        "(it was set by $TSD_DIR)."
+        "(it was set by $TSD_DIR).\n"
     )
     assert not missing.exists()
 

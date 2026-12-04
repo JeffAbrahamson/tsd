@@ -525,8 +525,9 @@ class TestIntegration(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             default_dir = os.path.join(tmp_home, "tsd")
             self.assertIn(
-                f"Cannot list series directory {default_dir!r}",
-                result.stdout + result.stderr,
+                f"Series directory {default_dir!r} does not exist "
+                "(it is the default",
+                result.stderr,
             )
             self.assertFalse(os.path.exists(default_dir))
 
