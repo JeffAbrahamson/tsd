@@ -318,6 +318,7 @@ def usage(verbose):
     print()
     print(
         """tsd -VhL
+tsd --series-dir
 tsd series
 tsd series <value>
 tsd series [-v] %s
@@ -330,6 +331,7 @@ tsd series [-v] %s
          (i.e., the data is the difference between successive points)
     -L   list available series (with -v, show more info)
     -C   list available commands that act on a series
+    --series-dir  print the series directory and exit
 
     series  is a time series name.  By itself, prints the last few values
             of the series.  If it is followed by a value, that value is
@@ -359,9 +361,12 @@ def get_opts():
     options["diff"] = False  # only meaningful for init
     options["list"] = False
     options["commands"] = False
+    options["series_dir"] = False
 
     try:
-        opts, args = getopt.gnu_getopt(sys.argv[1:], "hvVd:DLC")
+        opts, args = getopt.gnu_getopt(
+            sys.argv[1:], "hvVd:DLC", ["series-dir"]
+        )
     except getopt.GetoptError:
         usage(False)
         sys.exit(1)
@@ -387,10 +392,20 @@ def get_opts():
                 options["date"] = dateutil.parser.parse(option_arg).date()
         if option_flag == "-D":
             options["diff"] = True
+        if option_flag == "--series-dir":
+            options["series_dir"] = True
 
     if args:
         options["args"] = args
 
+    if options["series_dir"]:
+        if args:
+            sys.exit("tsd: --series-dir takes no other arguments.")
+        # Lets the shell helpers share this lookup and its checks.  Skip
+        # series_dir_name()'s 0700 warning: helpers call this every time.
+        require_series_dir()
+        print(G_CONFIG["series_dir"].rstrip(os.sep) or os.sep)
+        sys.exit(0)
     if options["list"]:
         list_series(options["verbose"])
         sys.exit(0)

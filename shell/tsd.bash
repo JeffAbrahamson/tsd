@@ -178,16 +178,16 @@ _tsd_season_plot() {
 }
 complete -F _tsd_season_plot tsd-season-plot
 
+# Ask tsd, so the helpers use the same directory and checks as the
+# commands: $TSD_DIR, else series_dir in the config, else ~/tsd.
 tsd-series-dir() {
-    if [ -n "$TSD_DIR" ]; then
-        printf "%s\n" "$TSD_DIR"
-    else
-        printf "%s\n" "$HOME/tsd"
-    fi
+    tsd --series-dir
 }
 
 tsd-series-path() {
-    printf "%s/%s\n" "$(tsd-series-dir)" "$1"
+    local dir
+    dir=$(tsd-series-dir) || return
+    printf "%s/%s\n" "${dir%/}" "$1"
 }
 
 # tsd-table() { tsd_table.py $* }
@@ -223,7 +223,7 @@ tsd-table() {
 tsd-last() { tsd $1 $(tsd $1 | tail -1 | awk '{print $2}'); }
 
 # Print some statistics about a tsd series.
-tsd-stats() { cat "$(tsd-series-path "$1")" | awk '{sum += $2; sumsq += $2^2;} END {printf("µ = %.1f   σ = %.1f   n = %d\n", sum/NR, sqrt(sumsq/NR-(sum/NR)^2), NR);}'; }
+tsd-stats() { local path; path=$(tsd-series-path "$1") || return; cat "$path" | awk '{sum += $2; sumsq += $2^2;} END {printf("µ = %.1f   σ = %.1f   n = %d\n", sum/NR, sqrt(sumsq/NR-(sum/NR)^2), NR);}'; }
 
 # Retrieve the most recent value in a series.
 tsd-value() {
@@ -232,24 +232,32 @@ tsd-value() {
 
 # Count instances by month.
 tsd-m-count() {
-    cat "$(tsd-series-path "$1")" | awk '{print $1}' | uniq | sed -e 's/-[0-9][0-9]$//;' | uniq -c;
+    local path
+    path=$(tsd-series-path "$1") || return
+    cat "$path" | awk '{print $1}' | uniq | sed -e 's/-[0-9][0-9]$//;' | uniq -c;
 }
 
 # Count instances by year.
 tsd-y-count() {
-    cat "$(tsd-series-path "$1")" | awk '{print $1}' | uniq | sed -e 's/-[0-9][0-9]-[0-9][0-9]$//;' | uniq -c;
+    local path
+    path=$(tsd-series-path "$1") || return
+    cat "$path" | awk '{print $1}' | uniq | sed -e 's/-[0-9][0-9]-[0-9][0-9]$//;' | uniq -c;
 }
 
 # Sum values by month.
 tsd-m-sum() {
-    cat "$(tsd-series-path "$1")" | sed -e 's/-[0-9][0-9]\s/ /;' | \
+    local path
+    path=$(tsd-series-path "$1") || return
+    cat "$path" | sed -e 's/-[0-9][0-9]\s/ /;' | \
 	awk '{ arr[$1] += $2 } END { for (key in arr) printf("%s\t%s\n", key, arr[key]) }' | \
 	sort
 }
 
 # Sum values by year.
 tsd-y-sum() {
-    cat "$(tsd-series-path "$1")" | sed -e 's/-[0-9][0-9]-[0-9][0-9]\s/ /;' | \
+    local path
+    path=$(tsd-series-path "$1") || return
+    cat "$path" | sed -e 's/-[0-9][0-9]-[0-9][0-9]\s/ /;' | \
 	awk '{ arr[$1] += $2 } END { for (key in arr) printf("%s\t%s\n", key, arr[key]) }' | \
 	sort
 }

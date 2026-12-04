@@ -36,9 +36,10 @@ skipping verification or claiming success.
   (default `~/.config/tsd/config`). `TSD_DIR` overrides `series_dir`
   for every Python command; `tsd.cli.get_config()` applies it, and
   `SERIES_DIR_HELP` there documents it in each `--help`. The shell
-  helpers in `shell/` use only `TSD_DIR` or `~/tsd`. Local `.tsdrc`
-  files are intentionally not read — configuration follows one
-  predictable user-level path.
+  helpers in `shell/` get the directory from `tsd --series-dir`
+  rather than resolving it themselves. Nothing creates the series
+  directory. Local `.tsdrc` files are intentionally not read —
+  configuration follows one predictable user-level path.
 
 ## Style
 

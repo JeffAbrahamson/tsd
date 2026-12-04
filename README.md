@@ -36,8 +36,9 @@ your shell startup file.
 
 The shell helper includes bash completion plus convenience functions such as
 `tsd-table`, `tsd-value`, `tsd-m-count`, `tsd-y-count`, `tsd-m-sum`,
-`tsd-y-sum`, `tsd-group`, `tsd-gv`, and related filters. Those helpers use
-`TSD_DIR` when it is set and otherwise fall back to `~/tsd`.
+`tsd-y-sum`, `tsd-group`, `tsd-gv`, and related filters. Those helpers ask
+`tsd --series-dir` for the series directory, so they use the same directory
+as the commands (see Configuration below).
 
 Installation also exposes two utilities for estimating when a decreasing
 series is likely to hit zero:
@@ -126,11 +127,12 @@ series_dir=~/tsd
 habit_equivalence_prefixes=foo-,bar-
 ```
 
-`TSD_DIR` overrides `series_dir` for all the Python commands; with neither
-set, series are read from `~/tsd`. No command creates the series directory:
-if it is missing, the error names it, says which setting chose it, and gives
-the `mkdir` command to create it. This keeps a mistyped command on a machine
-not meant for tsd from starting a series there. Equivalence prefixes combine
+`TSD_DIR` overrides `series_dir` for every command and the shell helpers
+(which ask `tsd --series-dir`); with neither set, series are read from
+`~/tsd`. No command creates the series directory: if it is missing, the
+error names it, says which setting chose it, and gives the `mkdir` command
+to create it. This keeps a mistyped command on a machine not meant for tsd
+from starting a series there. Equivalence prefixes combine
 matching series for the habit check. With `foo-` configured, entries such as
 `foo-bar`, `foo-baz`, and `foo-buz` count as the same habit. When prefixes
 overlap, the longest matching prefix is used. With `--verbose`, configuration
