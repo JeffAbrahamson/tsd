@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import math
-import os
 import statistics
 import sys
 from dataclasses import dataclass, replace
@@ -22,6 +21,8 @@ from matplotlib.container import BarContainer
 from matplotlib.colors import to_hex, to_rgba
 from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator
+
+from tsd import cli as tsd_cli
 
 from .series import (
     SeriesData,
@@ -206,11 +207,8 @@ def restrict_date_range(
 def resolve_tsd_dir() -> Path:
     """Return the directory holding TSD files."""
 
-    for env_name in ("TSD", "TSD_DIR"):
-        value = os.environ.get(env_name)
-        if value:
-            return Path(value).expanduser()
-    return Path.home() / "tsd"
+    tsd_cli.get_config()
+    return Path(tsd_cli.G_CONFIG["series_dir"])
 
 
 def parse_y_margin(value: str) -> float:
@@ -1189,7 +1187,7 @@ def create_parser() -> argparse.ArgumentParser:
         nargs="+",
         metavar="FILE[:LABEL]",
         help=(
-            "Input file names located in $TSD, $TSD_DIR, or $HOME/tsd. "
+            "Input file names. " + tsd_cli.SERIES_DIR_HELP + " "
             "Append :LABEL to customise the legend entry."
         ),
     )

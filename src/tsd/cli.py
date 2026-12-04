@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import textwrap
 
 import dateutil.parser
 
@@ -16,6 +17,11 @@ import dateutil.parser
 G_VERSION = 0.1
 G_CONFIG = {}
 CONFIG_SUBPATH = Path("tsd") / "config"
+SERIES_DIR_HELP = (
+    "Series files are read from $TSD_DIR if set, else from series_dir in "
+    "$XDG_CONFIG_HOME/tsd/config (default: ~/.config/tsd/config), "
+    "else from ~/tsd."
+)
 
 
 # ############################################################
@@ -299,6 +305,7 @@ tsd series [-v] %s
 """
         % "|".join(list_commands())
     )
+    print(textwrap.fill(SERIES_DIR_HELP, width=76))
     return
 
 
@@ -367,6 +374,8 @@ def get_config():
     config.update(_get_config(config_file_name()))
     # Cast what we can
     config["testing"] = bool(config["testing"])
+    if os.environ.get("TSD_DIR"):
+        config["series_dir"] = os.environ["TSD_DIR"]
     series_dir = os.path.expandvars(os.path.expanduser(config["series_dir"]))
     config["series_dir"] = series_dir.rstrip(os.sep) + os.sep
     global G_CONFIG

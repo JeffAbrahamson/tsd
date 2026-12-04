@@ -13,6 +13,7 @@ import pytest
 
 matplotlib.use("Agg")
 
+from tsd import cli as tsd_cli
 from tsd_plot import cli, main
 from tsd_plot.series import (
     UsageInterval,
@@ -35,6 +36,32 @@ def _no_show(monkeypatch):
     # Leaked figures break tests that compare figure numbers, since
     # matplotlib < 3.10 closes every figure on a backend switch.
     plt.close("all")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_config(tmp_path, monkeypatch):
+    """Keep the developer's tsd config and TSD_DIR out of the tests."""
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "no-config"))
+    monkeypatch.delenv("TSD_DIR", raising=False)
+    monkeypatch.setattr(tsd_cli, "G_CONFIG", {})
+
+
+def test_resolve_tsd_dir_uses_config(tmp_path, monkeypatch):
+    """Without $TSD_DIR, tsd-plot reads series_dir from the config."""
+
+    config_dir = tmp_path / "config" / "tsd"
+    config_dir.mkdir(parents=True)
+    series_dir = tmp_path / "series"
+    (config_dir / "config").write_text(
+        f"series_dir={series_dir}\n", encoding="utf8"
+    )
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+
+    assert cli.resolve_tsd_dir() == series_dir
+
+    monkeypatch.setenv("TSD_DIR", str(tmp_path / "override"))
+    assert cli.resolve_tsd_dir() == tmp_path / "override"
 
 
 def test_parse_bin_width_keywords():
@@ -70,7 +97,7 @@ def test_date_range_selects_plotted_values(
     (tmp_path / "values").write_text(
         "2024-01-04 4\n2024-01-01 1\n2024-01-03 3\n2024-01-02 2\n"
     )
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     cli.main(["values", "--format", "line", *options])
 
@@ -134,7 +161,7 @@ def test_date_range_precedes_sum_bins_and_statistics(
         (tmp_path / name).write_text(
             "2024-01-01 100\n2024-01-02 2\n2024-01-03 3\n2024-01-04 4\n"
         )
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
     cli.main(
         [
             "first",
@@ -166,7 +193,7 @@ def test_date_range_clips_usage_without_inventing_readings(
     tmp_path, monkeypatch, view
 ):
     (tmp_path / "meter").write_text("2024-01-01 10\n2024-01-11 30\n")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
     cli.main(
         [
             "meter",
@@ -234,8 +261,7 @@ def test_sum_and_bin_series(tmp_path, monkeypatch, capsys):
         encoding="utf8",
     )
 
-    monkeypatch.setenv("TSD", str(data_dir))
-    monkeypatch.delenv("TSD_DIR", raising=False)
+    monkeypatch.setenv("TSD_DIR", str(data_dir))
 
     main(
         [
@@ -318,7 +344,7 @@ def test_dense_bars_remain_visible(plot_format, series_count):
 @pytest.fixture
 def y_axis_data(tmp_path, monkeypatch):
     (tmp_path / "mass").write_text("2024-01-01 60\n2024-01-02 70\n")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
     yield tmp_path
     plt.close("all")
 
@@ -386,7 +412,7 @@ def test_threshold_colours_boundaries_and_ewma(
         "2024-01-01 64\n2024-01-02 65\n2024-01-03 66\n"
         "2024-01-04 67\n2024-01-05 68\n"
     )
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
     main(
         [
             "mass",
@@ -885,7 +911,7 @@ def test_single_cumulative_reading_only_supports_readings_view(
 ):
     """One reading is displayable but cannot define a usage interval."""
     (tmp_path / "water").write_text("2024-01-01 100\n", encoding="utf8")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     cli.main(["water", "--diff", "--view", "readings"])
     with pytest.raises(SystemExit):
@@ -918,7 +944,7 @@ def test_main_honors_diff_config_and_uses_usage_label(
         "2024-01-01 10\n2024-01-03 14\n", encoding="utf8"
     )
     (tmp_path / "meter.cfg").write_text("diff_type=1\n", encoding="utf8")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     cli.main(["meter", "--verbose"])
 
@@ -1030,7 +1056,7 @@ def test_usage_view_requires_cumulative_semantics(
     (tmp_path / "temperature").write_text(
         "2024-01-01 10\n2024-01-03 14\n", encoding="utf8"
     )
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     with pytest.raises(SystemExit):
         cli.main(["temperature", "--view", "usage"])
@@ -1047,7 +1073,7 @@ def test_readings_view_requires_cumulative_semantics(
     (tmp_path / "temperature").write_text(
         "2024-01-01 10\n2024-01-03 14\n", encoding="utf8"
     )
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     with pytest.raises(SystemExit):
         cli.main(["temperature", "--view", "readings"])
@@ -1062,7 +1088,7 @@ def test_verbose_readings_view_describes_raw_reading(
 ):
     """Reading diagnostics should report raw data, not absent intervals."""
     (tmp_path / "water").write_text("2024-01-01 100\n", encoding="utf8")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     cli.main(["water", "--diff", "--view", "readings", "--verbose"])
 
@@ -1082,7 +1108,7 @@ def test_verbose_both_view_describes_readings_and_intervals(
         "2024-01-01 100\n2024-01-03 104\n2024-01-06 110\n",
         encoding="utf8",
     )
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     cli.main(["water", "--diff", "--view", "both", "--verbose"])
 
@@ -1227,7 +1253,7 @@ def test_output_saves_file_instead_of_showing(
 def test_output_rejects_unknown_format_before_loading(
     tmp_path, monkeypatch, capsys, name
 ):
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
     with pytest.raises(SystemExit) as raised:
         main(["missing-series", "-o", str(tmp_path / name)])
     assert raised.value.code == 2

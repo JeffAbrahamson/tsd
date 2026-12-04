@@ -5,12 +5,14 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import textwrap
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import List, Optional, Tuple
 
 import numpy as np
 
+from . import cli as tsd_cli
 from .time_to_empty import (
     ascii_histogram,
     fmt_days,
@@ -78,6 +80,7 @@ def parse_args() -> Options:
             "daily consumption rates"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=textwrap.fill(tsd_cli.SERIES_DIR_HELP),
     )
 
     inp = parser.add_argument_group("input")

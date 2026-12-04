@@ -14,6 +14,8 @@ import numpy as np
 import seaborn as sns
 from matplotlib.ticker import MaxNLocator
 
+from tsd.cli import SERIES_DIR_HELP
+
 from .cli import (
     PrefixMatchError,
     SidecarOption,
@@ -833,7 +835,7 @@ def create_parser() -> argparse.ArgumentParser:
         nargs="+",
         metavar="FILE[:LABEL]",
         help=(
-            "Input file names located in $TSD, $TSD_DIR, or $HOME/tsd. "
+            "Input file names. " + SERIES_DIR_HELP + " "
             "Append :LABEL to customise the legend entry."
         ),
     )

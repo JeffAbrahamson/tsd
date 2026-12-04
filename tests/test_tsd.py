@@ -27,6 +27,7 @@ class TestTSD(unittest.TestCase):
         self.cwd = os.getcwd()
         self.home = os.environ.get("HOME")
         self.xdg_config_home = os.environ.pop("XDG_CONFIG_HOME", None)
+        self.tsd_dir = os.environ.pop("TSD_DIR", None)
         os.chdir(PROJECT_ROOT)
         os.environ["HOME"] = str(FIXTURES_HOME)
         tsd.get_config()
@@ -44,6 +45,10 @@ class TestTSD(unittest.TestCase):
             os.environ.pop("XDG_CONFIG_HOME", None)
         else:
             os.environ["XDG_CONFIG_HOME"] = self.xdg_config_home
+        if self.tsd_dir is None:
+            os.environ.pop("TSD_DIR", None)
+        else:
+            os.environ["TSD_DIR"] = self.tsd_dir
 
     def test_local_config(self):
         """Test that the fixture config is correct."""
@@ -118,6 +123,12 @@ class TestTSD(unittest.TestCase):
 
         commands = tsd.list_commands()
         self.assertEqual(["config", "edit", "init"], commands)
+
+    def test_tsd_dir_overrides_config(self):
+        """$TSD_DIR takes precedence over series_dir in the config."""
+        os.environ["TSD_DIR"] = "./tests/data/override"
+        tsd.get_config()
+        self.assertEqual(tsd.G_CONFIG["series_dir"], "./tests/data/override/")
 
     def test_series_dir_name(self):
         """Test series_dir_name()."""

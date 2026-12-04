@@ -523,7 +523,12 @@ class TestIntegration(unittest.TestCase):
                 env=env,
             )
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("no series matching", result.stdout + result.stderr)
+            default_dir = os.path.join(tmp_home, "tsd")
+            self.assertIn(
+                f"Cannot list series directory {default_dir!r}",
+                result.stdout + result.stderr,
+            )
+            self.assertFalse(os.path.exists(default_dir))
 
     def test_already_empty_single_file_message(self):
         result = run_script(

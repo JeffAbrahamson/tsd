@@ -44,11 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
             "List time-series entries for a day and warn when habitual "
             "entries are absent."
         ),
-        epilog=(
-            "Environment: XDG_CONFIG_HOME selects the directory containing "
-            "tsd/config (default: ~/.config); TSD_DIR overrides the data "
-            "directory from the configuration."
-        ),
+        epilog=tsd_cli.SERIES_DIR_HELP,
     )
     parser.add_argument(
         "day",
@@ -111,10 +107,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 
 def resolve_series_dir(config: Dict[str, object]) -> Path:
-    """Resolve the series directory from the environment or configuration."""
+    """Return the series directory chosen by the configuration."""
 
-    configured = os.environ.get("TSD_DIR") or str(config["series_dir"])
-    return Path(configured).expanduser()
+    return Path(str(config["series_dir"])).expanduser()
 
 
 def equivalence_prefixes(config: Dict[str, object]) -> Tuple[str, ...]:

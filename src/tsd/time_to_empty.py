@@ -6,6 +6,7 @@ import argparse
 import math
 import os
 import sys
+import textwrap
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import List, Optional, Tuple
@@ -60,11 +61,10 @@ class FileResult:
 def resolve_tsd_dir() -> str:
     """Return the directory containing tsd series data."""
 
-    tsd_dir = os.environ.get("TSD_DIR")
-    if tsd_dir:
-        return tsd_dir
+    # Not series_dir_name(): a read-only tool must not create a mistyped
+    # directory.
     tsd_cli.get_config()
-    return tsd_cli.series_dir_name().rstrip("/")
+    return tsd_cli.G_CONFIG["series_dir"].rstrip(os.sep) or os.sep
 
 
 def resolve_name_via_series_dir(
@@ -95,6 +95,7 @@ def parse_args() -> Options:
             "time-to-empty estimator"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=textwrap.fill(tsd_cli.SERIES_DIR_HELP),
     )
 
     inp = parser.add_argument_group("input")

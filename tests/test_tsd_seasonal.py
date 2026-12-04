@@ -9,6 +9,7 @@ from matplotlib.collections import PathCollection
 
 matplotlib.use("Agg")
 
+from tsd import cli as tsd_cli
 from tsd_plot import seasonal
 
 
@@ -18,6 +19,15 @@ def _no_show(monkeypatch):
     monkeypatch.setattr(plt, "show", lambda: None)
     yield
     plt.close("all")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_config(tmp_path, monkeypatch):
+    """Keep the developer's tsd config and TSD_DIR out of the tests."""
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "no-config"))
+    monkeypatch.delenv("TSD_DIR", raising=False)
+    monkeypatch.setattr(tsd_cli, "G_CONFIG", {})
 
 
 def test_project_series_to_year_period():
@@ -357,8 +367,7 @@ def test_main_reads_files_and_respects_no_month_lines(
         encoding="utf8",
     )
 
-    monkeypatch.setenv("TSD", str(data_dir))
-    monkeypatch.delenv("TSD_DIR", raising=False)
+    monkeypatch.setenv("TSD_DIR", str(data_dir))
 
     seasonal.main(
         [
@@ -399,16 +408,15 @@ def test_main_reads_files_and_respects_no_month_lines(
     assert "Value range: 1.0 – 3.0" in captured.out
 
 
-def test_main_reads_from_tsd_environment_variable(
+def test_main_reads_from_tsd_dir_environment_variable(
     tmp_path, monkeypatch, capsys
 ):
-    """CLI should prefer the explicit TSD environment variable."""
+    """CLI should read series from $TSD_DIR."""
     data_dir = tmp_path / "custom-tsd"
     data_dir.mkdir()
     (data_dir / "rain").write_text("2024-01-01\t1\n", encoding="utf8")
 
-    monkeypatch.setenv("TSD", str(data_dir))
-    monkeypatch.delenv("TSD_DIR", raising=False)
+    monkeypatch.setenv("TSD_DIR", str(data_dir))
 
     seasonal.main(["rain", "--verbose"])
 
@@ -422,7 +430,7 @@ def test_main_honors_diff_type_config(tmp_path, monkeypatch, capsys):
         "2024-01-01 10\n2024-01-05 18\n", encoding="utf8"
     )
     (tmp_path / "water.cfg").write_text("diff_type=1\n", encoding="utf8")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     seasonal.main(["water", "--verbose"])
 
@@ -437,8 +445,7 @@ def test_main_accepts_only_min_size(tmp_path, monkeypatch):
     data_dir.mkdir()
     (data_dir / "rain").write_text("2024-01-01\t1\n", encoding="utf8")
 
-    monkeypatch.setenv("TSD", str(data_dir))
-    monkeypatch.delenv("TSD_DIR", raising=False)
+    monkeypatch.setenv("TSD_DIR", str(data_dir))
 
     seasonal.main(["rain", "--min-size", "20"])
 
@@ -475,7 +482,7 @@ def test_seasonal_sum_reports_shared_coverage(tmp_path, monkeypatch, capsys):
     (tmp_path / "electric").write_text(
         "2024-01-01 20\n2024-01-05 28\n", encoding="utf8"
     )
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     seasonal.main(["water", "electric", "--diff", "--sum", "--verbose"])
 
@@ -494,7 +501,7 @@ def test_seasonal_direct_sum_preserves_union_of_dates(tmp_path, monkeypatch):
     (tmp_path / "snow").write_text(
         "2024-01-02 3\n2024-01-03 4\n", encoding="utf8"
     )
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
     plotted = {}
 
     def capture_plot(series_list, **kwargs):
@@ -524,7 +531,7 @@ def test_seasonal_sum_rejects_absent_shared_coverage(
     (tmp_path / "electric").write_text(
         "2024-01-05 20\n2024-01-07 24\n", encoding="utf8"
     )
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     with pytest.raises(SystemExit):
         seasonal.main(["water", "electric", "--diff", "--sum"])
@@ -587,7 +594,7 @@ def test_output_saves_file_instead_of_showing(tmp_path, monkeypatch):
         raise AssertionError("plt.show() called with --output")
 
     (tmp_path / "mass").write_text("2024-01-01 60\n2024-02-01 70\n")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
     monkeypatch.setattr(plt, "show", fail_show)
     output = tmp_path / "season.pdf"
     figures_before = plt.get_fignums()
@@ -600,7 +607,7 @@ def test_output_saves_file_instead_of_showing(tmp_path, monkeypatch):
 
 def test_output_rejects_unknown_format(tmp_path, monkeypatch, capsys):
     (tmp_path / "mass").write_text("2024-01-01 60\n")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
     with pytest.raises(SystemExit) as raised:
         seasonal.main(["mass", "-o", str(tmp_path / "x.xyz")])
     assert raised.value.code == 2
@@ -614,7 +621,7 @@ def test_density_marginals_count_readings_by_position_and_row(
         "2023-12-30 0\n2023-12-31 2\n2024-01-01 5\n", encoding="utf8"
     )
     (tmp_path / "meter.cfg").write_text("diff_type=1\n", encoding="utf8")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     seasonal.main(["meter", "--density", "-v"])
 
@@ -638,7 +645,7 @@ def test_density_marginals_count_readings_by_position_and_row(
 def test_density_marginals_stack_summed_sources(tmp_path, monkeypatch):
     (tmp_path / "a").write_text("2024-01-01 1\n2024-01-02 2\n")
     (tmp_path / "b").write_text("2024-01-02 3\n")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     seasonal.main(["a", "b", "--sum", "--density", "--period", "week"])
 
@@ -652,7 +659,7 @@ def test_density_marginals_stack_summed_sources(tmp_path, monkeypatch):
 def test_density_marginals_skip_the_direct_sum_colour(tmp_path, monkeypatch):
     (tmp_path / "a").write_text("2024-01-01 1\n")
     (tmp_path / "b").write_text("2024-01-02 3\n")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     seasonal.main(["a", "b", "--sum", "--density"])
 
@@ -670,7 +677,7 @@ def test_density_marginals_skip_the_direct_sum_colour(tmp_path, monkeypatch):
 
 def test_density_marginals_name_a_single_summed_source(tmp_path, monkeypatch):
     (tmp_path / "a").write_text("2024-01-01 1\n")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     seasonal.main(["a", "--sum", "--density"])
 
@@ -681,7 +688,7 @@ def test_density_marginals_name_a_single_summed_source(tmp_path, monkeypatch):
 def test_density_from_sidecar_and_warnings(tmp_path, monkeypatch, capsys):
     (tmp_path / "a").write_text("2024-01-01 1\n")
     (tmp_path / "a.cfg").write_text("density=on\ny_range=data\ndensty=1\n")
-    monkeypatch.setenv("TSD", str(tmp_path))
+    monkeypatch.setenv("TSD_DIR", str(tmp_path))
 
     seasonal.main(["a"])
     assert len(plt.gcf().axes) == 3

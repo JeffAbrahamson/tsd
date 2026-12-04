@@ -34,8 +34,11 @@ skipping verification or claiming success.
   it on the command line.
 - User configuration is read from `$XDG_CONFIG_HOME/tsd/config`
   (default `~/.config/tsd/config`). `TSD_DIR` overrides `series_dir`
-  for `tsd-today`. Local `.tsdrc` files are intentionally not read —
-  configuration follows one predictable user-level path.
+  for every Python command; `tsd.cli.get_config()` applies it, and
+  `SERIES_DIR_HELP` there documents it in each `--help`. The shell
+  helpers in `shell/` use only `TSD_DIR` or `~/tsd`. Local `.tsdrc`
+  files are intentionally not read — configuration follows one
+  predictable user-level path.
 
 ## Style
 
