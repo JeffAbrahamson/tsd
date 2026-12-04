@@ -294,3 +294,99 @@ def test_month_count_handles_unsorted_files(series_dir, env):
     result = run_helper("tsd-m-count water", env)
 
     assert result.stdout.split() == ["2", "2026-01", "1", "2026-02"]
+
+
+def test_value_keeps_decimals(series_dir, env):
+    (series_dir / "mass").write_text("2026-01-01\t2.9\n2026-01-02\t3.25\n\n")
+
+    result = run_helper("tsd-value mass", env)
+
+    assert result.returncode == 0
+    assert result.stdout == "3.25\n"
+
+
+def test_value_on_empty_series(series_dir, env):
+    (series_dir / "mass").write_text("")
+
+    result = run_helper("tsd-value mass", env)
+
+    assert result.returncode == 1
+    assert result.stderr == "Series mass has no values yet.\n"
+
+
+def test_group_sums_decimals(series_dir, env):
+    (series_dir / "jar-a").write_text("2026-01-01\t2.9\n")
+    (series_dir / "jar-b").write_text("2026-01-01\t1\n2026-01-03\t3.2\n")
+    (series_dir / "jar-empty").write_text("")
+    (series_dir / "other").write_text("2026-01-01\t100\n")
+
+    result = run_helper("tsd-group jar-", env)
+
+    assert result.returncode == 0
+    lines = result.stdout.splitlines()
+    # tsd -L lists series in directory order.
+    assert sorted(lines[:-1]) == [
+        "jar-a                       3    g   2026-01-01",
+        "jar-b                       3    g   2026-01-03",
+    ]
+    assert lines[-1] == "  Σ=6.1"
+
+    result = run_helper("tsd-group jar- quiet", env)
+
+    assert result.stdout == "  Σ=6.1\n"
+
+
+def test_last_repeats_decimal_value(series_dir, env):
+    (series_dir / "mass").write_text("2026-01-01\t2.9\n")
+
+    result = run_helper("tsd-last mass", env)
+
+    assert result.returncode == 0
+    lines = (series_dir / "mass").read_text().splitlines()
+    assert len(lines) == 2
+    assert lines[-1].split()[1] == "2.9"
+
+
+def test_last_repeats_negative_value(series_dir, env):
+    (series_dir / "balance").write_text("2026-01-01\t-2.5\n")
+
+    result = run_helper("tsd-last balance", env)
+
+    assert result.returncode == 0, result.stderr
+    lines = (series_dir / "balance").read_text().splitlines()
+    assert lines[-1].split()[1] == "-2.5"
+
+
+def test_group_fails_when_series_cannot_be_listed(tmp_path, env):
+    env["TSD_DIR"] = str(tmp_path / "missing")
+
+    result = run_helper("tsd-group jar-", env)
+
+    assert result.returncode != 0
+    assert "Σ" not in result.stdout
+
+
+def test_last_without_series_prints_its_own_usage(series_dir, env):
+    result = run_helper("tsd-last", env)
+
+    assert result.returncode == 2
+    assert result.stderr == "usage: tsd-last SERIES\n"
+
+
+def test_group_handles_names_with_spaces(series_dir, env):
+    (series_dir / "jar a").write_text("2026-01-01\t1.5\n")
+    (series_dir / "jar*").write_text("2026-01-01\t2\n")
+
+    result = run_helper("tsd-group jar quiet", env)
+
+    assert result.returncode == 0
+    assert result.stdout == "  Σ=3.5\n"
+    assert result.stderr == ""
+
+
+def test_group_on_empty_directory(series_dir, env):
+    result = run_helper("tsd-group", env)
+
+    assert result.returncode == 0
+    assert result.stdout == "  Σ=0\n"
+    assert result.stderr == ""

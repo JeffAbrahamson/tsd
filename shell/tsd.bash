@@ -254,7 +254,16 @@ _tsd_readings() {
 }
 
 # Repeat the last value in a series but for the current date.
-tsd-last() { tsd $1 $(tsd $1 | tail -1 | awk '{print $2}'); }
+tsd-last() {
+    local value
+    if [ -z "$1" ]; then
+        printf "usage: tsd-last SERIES\n" >&2
+        return 2
+    fi
+    value=$(tsd-value "$1") || return
+    # "--" so that a negative value is not taken for an option.
+    tsd "$1" -- "$value"
+}
 
 # Print some statistics about a tsd series.
 tsd-stats() {
@@ -277,9 +286,16 @@ tsd-stats() {
       }'
 }
 
-# Retrieve the most recent value in a series.
+# Retrieve the most recent value in a series, as recorded.
 tsd-value() {
-    tsd $1 | tail -1 | awk '{ printf("%d\n", $2) }';
+    local path last
+    path=$(_tsd_series_file "$1") || return
+    last=$(_tsd_readings "$path" | tail -1)
+    if [ -z "$last" ]; then
+        printf "Series %s has no values yet.\n" "$1" >&2
+        return 1
+    fi
+    printf "%s\n" "${last#*$'\t'}"
 }
 
 # Count the days with readings, by month.
@@ -320,19 +336,24 @@ tsd-y-sum() {
 
 # Sum the latest readings for series whose names match a pattern.
 tsd-group() {
-    local filter option value f the_date the_mass
+    local filter option names f path last
     filter="$1"
     option="$2"
-    value=0
-    for f in $(tsd -L | grep -E "^$filter"); do
-	the_date=$(tsd "$f" | tail -1 | awk '{print $1}')
-	the_mass=$(tsd "$f" | tail -1 | awk '{print $2}')
-	value=$(( value + $(tsd-value "$f") ))
-	if [ "X$option" = X ]; then
-	    printf "%-25s   %-4.0f g   %s\n" "$f" "$the_mass" "$the_date"
-	fi
-    done
-    printf "  Σ=%d\n" "$value"
+    names=$(tsd -L) || return
+    # Feed "name<TAB>date<TAB>value" to awk, which sums decimals that
+    # bash's integer arithmetic would truncate.
+    # read, not for: names may contain spaces or glob characters.
+    printf "%s\n" "$names" | grep -E "^$filter" | while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        path=$(_tsd_series_file "$f") || continue
+        last=$(_tsd_readings "$path" | tail -1)
+        [ -n "$last" ] && printf "%s\t%s\n" "$f" "$last"
+    done | awk -F '\t' -v quiet="$option" '
+      {
+        if (quiet == "") printf("%-25s   %-4.0f g   %s\n", $1, $3, $2);
+        sum += $3;
+      }
+      END { printf("  Σ=%.15g\n", sum); }'
 }
 
 # Filter tsd-style output down to non-zero values or selected dates.
