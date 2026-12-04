@@ -130,3 +130,108 @@ def test_series_path_skips_permission_warning_and_double_slash(env):
     assert result.returncode == 0
     assert result.stdout == "/water\n"
     assert "0700" not in result.stderr
+
+
+@pytest.fixture
+def series_dir(tmp_path, env):
+    directory = tmp_path / "series"
+    directory.mkdir(mode=0o700)
+    env["TSD_DIR"] = str(directory)
+    return directory
+
+
+@pytest.mark.parametrize(
+    "helper",
+    ["tsd-stats", "tsd-m-count", "tsd-y-count", "tsd-m-sum", "tsd-y-sum"],
+)
+def test_missing_series_is_reported_once(helper, series_dir, env):
+    result = run_helper(f"{helper} nosuch", env)
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == (
+        f"No series named 'nosuch' (looked for {series_dir}/nosuch); "
+        "tsd -L lists them.\n"
+    )
+
+
+def test_stats_on_empty_series(series_dir, env):
+    (series_dir / "water").write_text("")
+
+    result = run_helper("tsd-stats water", env)
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == "Series water has no values yet.\n"
+
+
+def test_stats_on_constant_series(series_dir, env):
+    """Equal values must give σ = 0, not NaN from rounding."""
+
+    (series_dir / "water").write_text(
+        "2026-01-01\t0.1\n2026-01-02\t0.1\n2026-01-03\t0.1\n"
+    )
+
+    result = run_helper("tsd-stats water", env)
+
+    assert result.returncode == 0
+    assert result.stdout == "µ = 0.1   σ = 0.0   n = 3\n"
+
+
+def test_stats_ignores_blank_and_malformed_lines(series_dir, env):
+    (series_dir / "water").write_text(
+        "2026-01-01\t2\n\n2026-01-02\n2026-01-03\tx\n# 100 note\n"
+        "2026-01-05\tinf\n2026-01-04\t4\n"
+    )
+
+    result = run_helper("tsd-stats water", env)
+
+    assert result.stdout == "µ = 3.0   σ = 1.0   n = 2\n"
+
+
+def test_stats_with_only_blank_lines_has_no_values(series_dir, env):
+    (series_dir / "water").write_text("\n\n")
+
+    result = run_helper("tsd-stats water", env)
+
+    assert result.returncode == 1
+    assert result.stderr == "Series water has no values yet.\n"
+
+
+def test_stats_keeps_precision_for_large_values(series_dir, env):
+    (series_dir / "odometer").write_text(
+        "2026-01-01\t100000000.1\n"
+        "2026-01-02\t100000000.2\n"
+        "2026-01-03\t100000000.3\n"
+    )
+
+    result = run_helper("tsd-stats odometer", env)
+
+    assert result.stdout == "µ = 100000000.2   σ = 0.1   n = 3\n"
+
+
+def test_stats_reports_name_with_backslash_verbatim(series_dir, env):
+    (series_dir / "a\\tb").write_text("")
+
+    result = run_helper("tsd-stats 'a\\tb'", env)
+
+    assert result.stderr == "Series a\\tb has no values yet.\n"
+
+
+def test_helper_without_series_prints_usage(series_dir, env):
+    result = run_helper("tsd-stats", env)
+
+    assert result.returncode == 2
+    assert result.stderr == "usage: tsd-stats SERIES\n"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read any file")
+def test_unreadable_series_is_reported(series_dir, env):
+    path = series_dir / "water"
+    path.write_text("2026-01-01\t1\n")
+    path.chmod(0)
+
+    result = run_helper("tsd-stats water", env)
+
+    assert result.returncode == 1
+    assert result.stderr == f"Series 'water' is not readable ({path}).\n"

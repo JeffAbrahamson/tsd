@@ -190,6 +190,27 @@ tsd-series-path() {
     printf "%s/%s\n" "${dir%/}" "$1"
 }
 
+# Like tsd-series-path, but fail unless the series exists, so the
+# helpers below don't feed an empty stream into awk.
+_tsd_series_file() {
+    local path
+    if [ -z "$1" ]; then
+        printf "usage: %s SERIES\n" "${FUNCNAME[1]:-_tsd_series_file}" >&2
+        return 2
+    fi
+    path=$(tsd-series-path "$1") || return
+    if [ ! -f "$path" ]; then
+        printf "No series named '%s' (looked for %s); tsd -L lists them.\n" \
+            "$1" "$path" >&2
+        return 1
+    fi
+    if [ ! -r "$path" ]; then
+        printf "Series '%s' is not readable (%s).\n" "$1" "$path" >&2
+        return 1
+    fi
+    printf "%s\n" "$path"
+}
+
 # tsd-table() { tsd_table.py $* }
 tsd-table() {
     (tsd-today --no-habit-threshold-check -4;
@@ -223,7 +244,30 @@ tsd-table() {
 tsd-last() { tsd $1 $(tsd $1 | tail -1 | awk '{print $2}'); }
 
 # Print some statistics about a tsd series.
-tsd-stats() { local path; path=$(tsd-series-path "$1") || return; cat "$path" | awk '{sum += $2; sumsq += $2^2;} END {printf("µ = %.1f   σ = %.1f   n = %d\n", sum/NR, sqrt(sumsq/NR-(sum/NR)^2), NR);}'; }
+tsd-stats() {
+    local path
+    path=$(_tsd_series_file "$1") || return
+    # ENVIRON, not -v: awk would interpret backslashes in the name.
+    TSD_SERIES="$1" awk '
+      # A reading is a date and a plain decimal, as the commands read it;
+      # an explicit pattern avoids awks that also take inf, nan or hex.
+      $1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ &&
+      $2 ~ /^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$/ {
+          value[++n] = $2; sum += $2;
+      }
+      END {
+        if (n == 0) {
+            printf("Series %s has no values yet.\n", ENVIRON["TSD_SERIES"]) \
+                > "/dev/stderr";
+            exit 1;
+        }
+        mean = sum / n;
+        # Two passes: sum-of-squares minus mean squared loses precision
+        # (even going negative) when values are large or nearly equal.
+        for (i = 1; i <= n; i++) sq += (value[i] - mean)^2;
+        printf("µ = %.1f   σ = %.1f   n = %d\n", mean, sqrt(sq / n), n);
+      }' "$path"
+}
 
 # Retrieve the most recent value in a series.
 tsd-value() {
@@ -233,21 +277,21 @@ tsd-value() {
 # Count instances by month.
 tsd-m-count() {
     local path
-    path=$(tsd-series-path "$1") || return
+    path=$(_tsd_series_file "$1") || return
     cat "$path" | awk '{print $1}' | uniq | sed -e 's/-[0-9][0-9]$//;' | uniq -c;
 }
 
 # Count instances by year.
 tsd-y-count() {
     local path
-    path=$(tsd-series-path "$1") || return
+    path=$(_tsd_series_file "$1") || return
     cat "$path" | awk '{print $1}' | uniq | sed -e 's/-[0-9][0-9]-[0-9][0-9]$//;' | uniq -c;
 }
 
 # Sum values by month.
 tsd-m-sum() {
     local path
-    path=$(tsd-series-path "$1") || return
+    path=$(_tsd_series_file "$1") || return
     cat "$path" | sed -e 's/-[0-9][0-9]\s/ /;' | \
 	awk '{ arr[$1] += $2 } END { for (key in arr) printf("%s\t%s\n", key, arr[key]) }' | \
 	sort
@@ -256,7 +300,7 @@ tsd-m-sum() {
 # Sum values by year.
 tsd-y-sum() {
     local path
-    path=$(tsd-series-path "$1") || return
+    path=$(_tsd_series_file "$1") || return
     cat "$path" | sed -e 's/-[0-9][0-9]-[0-9][0-9]\s/ /;' | \
 	awk '{ arr[$1] += $2 } END { for (key in arr) printf("%s\t%s\n", key, arr[key]) }' | \
 	sort
