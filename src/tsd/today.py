@@ -136,9 +136,13 @@ def config_debug_lines(config_name: str, series_dir: Path) -> List[str]:
 
     data_dir = str(series_dir)
     if os.environ.get("TSD_DIR"):
-        lines.append(f"Found data at $TSD_DIR={data_dir!r}.")
+        data_dir = f"$TSD_DIR={data_dir!r}"
     else:
-        lines.append(f"Found data at {data_dir!r}.")
+        data_dir = repr(data_dir)
+    if series_dir.is_dir():
+        lines.append(f"Found data at {data_dir}.")
+    else:
+        lines.append(f"Tried data at {data_dir}, not usable.")
     return lines
 
 
@@ -257,6 +261,9 @@ def run(args: argparse.Namespace) -> int:
     first_day = args.day if args.no_habit_threshold_check else history_start
     prefixes = equivalence_prefixes(config)
     try:
+        problem = tsd_cli.tsd_dir_problem(series_dir)
+        if problem:
+            raise RuntimeError(problem)
         entries = read_entries(series_dir, first_day, args.day)
     except RuntimeError as exc:
         print(f"tsd-today: {exc}", file=sys.stderr)

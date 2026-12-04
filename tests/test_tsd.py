@@ -126,9 +126,51 @@ class TestTSD(unittest.TestCase):
 
     def test_tsd_dir_overrides_config(self):
         """$TSD_DIR takes precedence over series_dir in the config."""
-        os.environ["TSD_DIR"] = "./tests/data/override"
+        os.environ["TSD_DIR"] = "./tests/data/tmp"
         tsd.get_config()
-        self.assertEqual(tsd.G_CONFIG["series_dir"], "./tests/data/override/")
+        self.assertEqual(tsd.G_CONFIG["series_dir"], "./tests/data/tmp/")
+
+    def test_missing_tsd_dir_is_not_created(self):
+        """A missing $TSD_DIR stops with a message naming its source."""
+        missing = str(TMP_DIR / "missing")
+        os.environ["TSD_DIR"] = missing
+        tsd.get_config()
+        with self.assertRaises(SystemExit) as raised:
+            tsd.series_dir_name()
+        message = str(raised.exception.code)
+        self.assertIn(f"{missing!r} does not exist", message)
+        self.assertIn("$TSD_DIR", message)
+        self.assertFalse(os.path.exists(missing))
+
+    def test_tsd_dir_that_is_a_file_is_rejected(self):
+        """$TSD_DIR naming a regular file stops with a clear message."""
+        not_dir = TMP_DIR / "plain-file"
+        not_dir.write_text("", encoding="utf-8")
+        os.environ["TSD_DIR"] = str(not_dir)
+        tsd.get_config()
+        with self.assertRaises(SystemExit) as raised:
+            tsd.series_dir_name()
+        message = str(raised.exception.code)
+        self.assertIn(f"{str(not_dir)!r} is not a directory", message)
+        self.assertIn("$TSD_DIR", message)
+
+    def test_tsd_dir_under_a_file_is_not_called_missing(self):
+        """A stat error other than ENOENT is reported, not called a typo."""
+        os.environ["TSD_DIR"] = str(TMP_DIR / "plain-file" / "below")
+        (TMP_DIR / "plain-file").write_text("", encoding="utf-8")
+        problem = tsd.tsd_dir_problem(os.environ["TSD_DIR"])
+        self.assertIn("cannot be accessed (Not a directory)", problem)
+
+    def test_missing_tsd_dir_does_not_block_commands_list(self):
+        """Completion's `tsd -C` needs no series directory."""
+        os.environ["TSD_DIR"] = str(TMP_DIR / "missing")
+        tsd.get_config()
+        self.assertEqual(["config", "edit", "init"], tsd.list_commands())
+
+    def test_missing_config_series_dir_is_still_created(self):
+        """Only $TSD_DIR is refused; a configured directory is created."""
+        tsd.G_CONFIG["series_dir"] = str(TMP_DIR / "created") + os.sep
+        self.assertTrue(os.path.isdir(tsd.series_dir_name()))
 
     def test_series_dir_name(self):
         """Test series_dir_name()."""

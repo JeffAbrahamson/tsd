@@ -6,6 +6,7 @@
 import datetime
 import getopt
 import os
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -164,9 +165,42 @@ def list_commands():
     return commands
 
 
+def tsd_dir_problem(series_dir):
+    """Explain why a series directory set by $TSD_DIR is unusable.
+
+    Return None when $TSD_DIR is unset or names an existing directory.
+    """
+    if not os.environ.get("TSD_DIR"):
+        return None
+    # Strip get_config()'s trailing separator: stat("file/") fails with
+    # ENOTDIR, which would misreport a regular file as inaccessible.
+    path = str(series_dir).rstrip(os.sep) or os.sep
+    try:
+        mode = os.stat(path).st_mode
+    except FileNotFoundError:
+        reason = "does not exist"
+    except OSError as err:
+        reason = f"cannot be accessed ({err.strerror})"
+    else:
+        if stat.S_ISDIR(mode):
+            return None
+        reason = "is not a directory"
+    return f"Series directory {path!r} {reason} (it was set by $TSD_DIR)."
+
+
+def require_tsd_dir(series_dir):
+    """Exit with an explanation if $TSD_DIR names an unusable directory."""
+    problem = tsd_dir_problem(series_dir)
+    if problem:
+        sys.exit(problem)
+
+
 def series_dir_name():
     """Return the name of the series directory."""
     series_dir = G_CONFIG["series_dir"]
+    # $TSD_DIR is usually a one-off override, so a missing one is more
+    # likely a typo than a directory to create.
+    require_tsd_dir(series_dir)
     if not os.path.exists(series_dir):
         try:
             os.mkdir(series_dir, 0o700)

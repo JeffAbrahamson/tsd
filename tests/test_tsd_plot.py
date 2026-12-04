@@ -60,8 +60,24 @@ def test_resolve_tsd_dir_uses_config(tmp_path, monkeypatch):
 
     assert cli.resolve_tsd_dir() == series_dir
 
+    (tmp_path / "override").mkdir()
     monkeypatch.setenv("TSD_DIR", str(tmp_path / "override"))
     assert cli.resolve_tsd_dir() == tmp_path / "override"
+
+
+def test_missing_tsd_dir_reports_source(tmp_path, monkeypatch):
+    """tsd-plot names a missing $TSD_DIR and does not create it."""
+
+    missing = tmp_path / "missing"
+    monkeypatch.setenv("TSD_DIR", str(missing))
+
+    with pytest.raises(SystemExit) as raised:
+        main(["water"])
+    assert str(raised.value.code) == (
+        f"Series directory {str(missing)!r} does not exist "
+        "(it was set by $TSD_DIR)."
+    )
+    assert not missing.exists()
 
 
 def test_parse_bin_width_keywords():

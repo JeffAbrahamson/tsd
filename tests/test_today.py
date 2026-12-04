@@ -191,6 +191,21 @@ def test_tsd_dir_overrides_config(monkeypatch, tmp_path, capsys):
     assert f"Found data at $TSD_DIR={str(override)!r}.\n" in error
 
 
+def test_missing_tsd_dir_reports_source(monkeypatch, tmp_path, capsys):
+    configure(monkeypatch, tmp_path)
+    missing = tmp_path / "missing"
+    monkeypatch.setenv("TSD_DIR", str(missing))
+
+    assert today.main(["--verbose", "2026-08-08"]) == 1
+    error = capsys.readouterr().err
+    assert (
+        f"tsd-today: Series directory {str(missing)!r} does not exist "
+        "(it was set by $TSD_DIR).\n" in error
+    )
+    assert f"Tried data at $TSD_DIR={str(missing)!r}, not usable.\n" in error
+    assert not missing.exists()
+
+
 @pytest.mark.parametrize(
     "args,message",
     [

@@ -530,6 +530,23 @@ class TestIntegration(unittest.TestCase):
             )
             self.assertFalse(os.path.exists(default_dir))
 
+    def test_missing_tsd_dir_reports_source(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            missing = os.path.join(tmpdir, "missing")
+            result = subprocess.run(
+                [sys.executable, "-m", "tsd.time_to_empty", "somefile"],
+                capture_output=True,
+                text=True,
+                env=cli_env({"TSD_DIR": missing}),
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(
+                f"Series directory {missing!r} does not exist "
+                "(it was set by $TSD_DIR).",
+                result.stderr,
+            )
+            self.assertFalse(os.path.exists(missing))
+
     def test_already_empty_single_file_message(self):
         result = run_script(
             "--seed", "42", "--nsims", "500", data=self.ZERO_DATA

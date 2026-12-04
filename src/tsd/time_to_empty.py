@@ -64,6 +64,7 @@ def resolve_tsd_dir() -> str:
     # Not series_dir_name(): a read-only tool must not create a mistyped
     # directory.
     tsd_cli.get_config()
+    tsd_cli.require_tsd_dir(tsd_cli.G_CONFIG["series_dir"])
     return tsd_cli.G_CONFIG["series_dir"].rstrip(os.sep) or os.sep
 
 

@@ -127,7 +127,9 @@ habit_equivalence_prefixes=foo-,bar-
 ```
 
 `TSD_DIR` overrides `series_dir` for all the Python commands; with neither
-set, series are read from `~/tsd`. Equivalence prefixes combine
+set, series are read from `~/tsd`. A missing `series_dir` is created when
+`tsd` first needs it, but a missing `TSD_DIR` is reported as an error, since
+it is more likely a typo. Equivalence prefixes combine
 matching series for the habit check. With `foo-` configured, entries such as
 `foo-bar`, `foo-baz`, and `foo-buz` count as the same habit. When prefixes
 overlap, the longest matching prefix is used. With `--verbose`, configuration
