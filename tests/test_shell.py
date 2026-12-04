@@ -235,3 +235,62 @@ def test_unreadable_series_is_reported(series_dir, env):
 
     assert result.returncode == 1
     assert result.stderr == f"Series 'water' is not readable ({path}).\n"
+
+
+MESSY = (
+    "2026-01-01\t2\n\n2026-01-02\n2026-01-03\tx\n# 100 note\n"
+    "2026-02-01\t3\n2026-02-01\t4\n"
+)
+
+
+def test_month_count_skips_non_readings(series_dir, env):
+    (series_dir / "water").write_text(MESSY)
+
+    result = run_helper("tsd-m-count water", env)
+
+    assert result.returncode == 0
+    assert result.stdout.split() == ["1", "2026-01", "1", "2026-02"]
+
+
+def test_month_sum_skips_non_readings(series_dir, env):
+    (series_dir / "water").write_text(MESSY)
+
+    result = run_helper("tsd-m-sum water", env)
+
+    assert result.stdout == "2026-01\t2\n2026-02\t7\n"
+
+
+def test_year_sum_skips_non_readings(series_dir, env):
+    (series_dir / "water").write_text(MESSY)
+
+    result = run_helper("tsd-y-sum water", env)
+
+    assert result.stdout == "2026\t9\n"
+
+
+def test_month_sum_keeps_decimal_precision(series_dir, env):
+    (series_dir / "water").write_text(
+        "2026-01-01\t12345.25\n2026-01-02\t0.5\n"
+    )
+
+    result = run_helper("tsd-m-sum water", env)
+
+    assert result.stdout == "2026-01\t12345.75\n"
+
+
+def test_readings_accept_windows_line_endings(series_dir, env):
+    (series_dir / "water").write_text("2026-01-01\t3\r\n2026-01-02\t5\r\n")
+
+    result = run_helper("tsd-y-sum water", env)
+
+    assert result.stdout == "2026\t8\n"
+
+
+def test_month_count_handles_unsorted_files(series_dir, env):
+    (series_dir / "water").write_text(
+        "2026-01-05\t1\n2026-02-01\t1\n2026-01-07\t1\n2026-01-05\t2\n"
+    )
+
+    result = run_helper("tsd-m-count water", env)
+
+    assert result.stdout.split() == ["2", "2026-01", "1", "2026-02"]

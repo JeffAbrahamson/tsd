@@ -240,6 +240,19 @@ tsd-table() {
       }' | sort;
 }
 
+# Print the readings in a series file, one "date<TAB>value" per line.
+# A reading is a date and a plain decimal, as the commands read it;
+# blank lines, comments and malformed lines are skipped.  The explicit
+# pattern avoids awks that would also take inf, nan or hex.
+_tsd_readings() {
+    awk '
+      { sub(/\r$/, ""); }
+      $1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ &&
+      $2 ~ /^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$/ {
+          printf("%s\t%s\n", $1, $2);
+      }' "$1"
+}
+
 # Repeat the last value in a series but for the current date.
 tsd-last() { tsd $1 $(tsd $1 | tail -1 | awk '{print $2}'); }
 
@@ -248,13 +261,8 @@ tsd-stats() {
     local path
     path=$(_tsd_series_file "$1") || return
     # ENVIRON, not -v: awk would interpret backslashes in the name.
-    TSD_SERIES="$1" awk '
-      # A reading is a date and a plain decimal, as the commands read it;
-      # an explicit pattern avoids awks that also take inf, nan or hex.
-      $1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ &&
-      $2 ~ /^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$/ {
-          value[++n] = $2; sum += $2;
-      }
+    _tsd_readings "$path" | TSD_SERIES="$1" awk '
+      { value[++n] = $2; sum += $2; }
       END {
         if (n == 0) {
             printf("Series %s has no values yet.\n", ENVIRON["TSD_SERIES"]) \
@@ -266,7 +274,7 @@ tsd-stats() {
         # (even going negative) when values are large or nearly equal.
         for (i = 1; i <= n; i++) sq += (value[i] - mean)^2;
         printf("µ = %.1f   σ = %.1f   n = %d\n", mean, sqrt(sq / n), n);
-      }' "$path"
+      }'
 }
 
 # Retrieve the most recent value in a series.
@@ -274,26 +282,28 @@ tsd-value() {
     tsd $1 | tail -1 | awk '{ printf("%d\n", $2) }';
 }
 
-# Count instances by month.
+# Count the days with readings, by month.
 tsd-m-count() {
     local path
     path=$(_tsd_series_file "$1") || return
-    cat "$path" | awk '{print $1}' | uniq | sed -e 's/-[0-9][0-9]$//;' | uniq -c;
+    _tsd_readings "$path" | cut -f1 | sort -u | sed -e 's/-[0-9][0-9]$//;' | uniq -c;
 }
 
-# Count instances by year.
+# Count the days with readings, by year.
 tsd-y-count() {
     local path
     path=$(_tsd_series_file "$1") || return
-    cat "$path" | awk '{print $1}' | uniq | sed -e 's/-[0-9][0-9]-[0-9][0-9]$//;' | uniq -c;
+    _tsd_readings "$path" | cut -f1 | sort -u | sed -e 's/-[0-9][0-9]-[0-9][0-9]$//;' | uniq -c;
 }
 
 # Sum values by month.
 tsd-m-sum() {
     local path
     path=$(_tsd_series_file "$1") || return
-    cat "$path" | sed -e 's/-[0-9][0-9]\s/ /;' | \
-	awk '{ arr[$1] += $2 } END { for (key in arr) printf("%s\t%s\n", key, arr[key]) }' | \
+    # %.15g: awk's default %.6g would round decimal sums.
+    _tsd_readings "$path" | \
+	awk '{ arr[substr($1, 1, 7)] += $2 }
+	     END { for (key in arr) printf("%s\t%.15g\n", key, arr[key]) }' | \
 	sort
 }
 
@@ -301,8 +311,10 @@ tsd-m-sum() {
 tsd-y-sum() {
     local path
     path=$(_tsd_series_file "$1") || return
-    cat "$path" | sed -e 's/-[0-9][0-9]-[0-9][0-9]\s/ /;' | \
-	awk '{ arr[$1] += $2 } END { for (key in arr) printf("%s\t%s\n", key, arr[key]) }' | \
+    # %.15g: awk's default %.6g would round decimal sums.
+    _tsd_readings "$path" | \
+	awk '{ arr[substr($1, 1, 4)] += $2 }
+	     END { for (key in arr) printf("%s\t%.15g\n", key, arr[key]) }' | \
 	sort
 }
 
