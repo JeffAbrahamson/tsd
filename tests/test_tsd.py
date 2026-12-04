@@ -240,6 +240,15 @@ class TestTSD(unittest.TestCase):
         self.assertIn("it is the default", message)
         self.assertFalse((TMP_DIR / "tsd").exists())
 
+    def test_series_name_cannot_leave_series_dir(self):
+        """A ".." component would reach files outside the directory."""
+        with self.assertRaises(SystemExit) as raised:
+            tsd.series_name("../outside", False)
+        self.assertEqual(
+            raised.exception.code,
+            "Series names must stay inside the series directory: ../outside",
+        )
+
     def test_series_dir_name(self):
         """Test series_dir_name()."""
         dir_name = tsd.series_dir_name()

@@ -186,6 +186,14 @@ tsd-series-dir() {
 
 tsd-series-path() {
     local dir
+    # Same rule as tsd: no ".." component, so a name cannot escape.
+    case "/$1/" in
+        */../*)
+            printf "Series names must stay inside the series directory: %s\n" \
+                "$1" >&2
+            return 1
+            ;;
+    esac
     dir=$(tsd-series-dir) || return
     printf "%s/%s\n" "${dir%/}" "$1"
 }

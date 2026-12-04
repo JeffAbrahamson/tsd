@@ -390,3 +390,27 @@ def test_group_on_empty_directory(series_dir, env):
     assert result.returncode == 0
     assert result.stdout == "  Σ=0\n"
     assert result.stderr == ""
+
+
+@pytest.mark.parametrize("name", ["../outside", "a/../../outside"])
+@pytest.mark.parametrize("helper", ["tsd-stats", "tsd-series-path"])
+def test_series_name_cannot_leave_series_dir(helper, name, series_dir, env):
+    (series_dir.parent / "outside").write_text("2026-01-01\t1\n")
+
+    result = run_helper(f"{helper} {name}", env)
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == (
+        f"Series names must stay inside the series directory: {name}\n"
+    )
+
+
+def test_series_in_subdirectory_is_allowed(series_dir, env):
+    (series_dir / "garden").mkdir()
+    (series_dir / "garden" / "water").write_text("2026-01-01\t1\n")
+
+    result = run_helper("tsd-value garden/water", env)
+
+    assert result.returncode == 0
+    assert result.stdout == "1\n"

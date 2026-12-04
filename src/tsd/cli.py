@@ -233,6 +233,10 @@ def series_name(series, verbose, create=False):
     If not create, it must exist.
     Else we exit.
     """
+    if ".." in series.split("/"):
+        sys.exit(
+            f"Series names must stay inside the series directory: {series}"
+        )
     series_dir = series_dir_name()
     sname = series_dir + series
     exists = os.path.exists(sname)
