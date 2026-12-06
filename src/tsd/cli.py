@@ -6,6 +6,7 @@
 import datetime
 import getopt
 import os
+import re
 import shlex
 import stat
 from pathlib import Path
@@ -30,17 +31,53 @@ SERIES_DIR_HELP = (
 # Time series management
 
 
-def recent_data(series, verbose):
-    """Show recent values for the series.
+FIELD_SEPARATOR = re.compile(r"[ \t]+")
+READING_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+READING_VALUE = re.compile(
+    r"[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?"
+)
 
+
+def is_reading(fields):
+    """Whether a split series line is a reading: a date and a number.
+
+    The same definition as _tsd_readings in shell/tsd.bash, so tsd and
+    the helpers agree on which reading is the latest.
+    """
+    return (
+        len(fields) >= 2
+        and READING_DATE.fullmatch(fields[0]) is not None
+        and READING_VALUE.fullmatch(fields[1]) is not None
+    )
+
+
+def recent_data(series, verbose):
+    """Show the latest readings in the series, each line as written.
+
+    Blank, comment and malformed lines are left out, and a trailing CR
+    is dropped.
+
+    "Latest" is by date, so a back-dated entry appended later does not
+    show as recent.  Readings on the same day keep their file order.
     If verbose, show more values.
     If testing, return array of lines to print without printing.
     """
 
     sname = series_name(series, verbose)
 
-    with open(sname, "r", encoding="UTF-8") as series_fp:
-        lines = series_fp.read().splitlines()
+    # Split as awk does, on "\n" and then on spaces and tabs only:
+    # str.split() and splitlines() would also break on other Unicode
+    # whitespace, and the helpers would then disagree about the latest.
+    with open(sname, "r", encoding="UTF-8", newline="") as series_fp:
+        raw_lines = series_fp.read().split("\n")
+    readings = []
+    for line in raw_lines:
+        line = line.removesuffix("\r")
+        fields = FIELD_SEPARATOR.split(line.strip(" \t"))
+        if is_reading(fields):
+            readings.append((fields[0], line))
+    # sorted() is stable, which keeps same-day readings in file order.
+    lines = [line for _, line in sorted(readings, key=lambda r: r[0])]
     if verbose:
         my_lines = lines[-10:]
     else:
@@ -337,8 +374,8 @@ tsd series [-v] %s
     -C   list available commands that act on a series
     --series-dir  print the series directory and exit
 
-    series  is a time series name.  By itself, prints the last few values
-            of the series.  If it is followed by a value, that value is
+    series  is a time series name.  By itself, prints its latest few
+            readings by date.  If it is followed by a value, that value is
             assigned to the date (default is today, cf. -d).
 
     config  display series configuration (with -v, include comments)

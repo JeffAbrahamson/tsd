@@ -76,6 +76,38 @@ class TestTSD(unittest.TestCase):
         ]
         self.assertEqual(lines, short_expected_verbose)
 
+    def test_recent_data_is_latest_by_date(self):
+        """A back-dated entry appended later is not shown as recent."""
+        sname = "tmp/back-dated"
+        tsd.create_series(sname, False, False)
+        Path(tsd.series_name(sname, False)).write_text(
+            "2026-01-05\t5\n"
+            "2026-01-05\t10\n"
+            "\n"
+            "# a comment\n"
+            "2026-01-07\tnot-a-number\n"
+            "2026-01-08\u00a09\n"
+            "2026-01-01\t1\n"
+            "2026-01-02\t1e+20\r\n"
+            "2026-01-03\t.5\n",
+            encoding="utf-8",
+            newline="",
+        )
+        self.assertEqual(
+            tsd.recent_data(sname, False),
+            ["2026-01-05\t5", "2026-01-05\t10"],
+        )
+        self.assertEqual(
+            tsd.recent_data(sname, True),
+            [
+                "2026-01-01\t1",
+                "2026-01-02\t1e+20",
+                "2026-01-03\t.5",
+                "2026-01-05\t5",
+                "2026-01-05\t10",
+            ],
+        )
+
     def test_add_point(self):
         """Test add_point()."""
         sname = "tmp/add-points"
