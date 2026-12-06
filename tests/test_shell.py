@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -414,3 +415,46 @@ def test_series_in_subdirectory_is_allowed(series_dir, env):
 
     assert result.returncode == 0
     assert result.stdout == "1\n"
+
+
+def test_value_takes_latest_date_not_last_line(series_dir, env):
+    (series_dir / "mass").write_text(
+        "2026-01-05\t5\n2026-01-01\t1\n# comment\n"
+    )
+
+    result = run_helper("tsd-value mass", env)
+
+    assert result.returncode == 0
+    assert result.stdout == "5\n"
+
+
+def test_value_takes_last_reading_of_the_same_day(series_dir, env):
+    # A plain sort would compare the values too, as text, and pick 9.
+    (series_dir / "mass").write_text(
+        "2026-01-05\t9\n2026-01-05\t10\n2026-01-01\t1\n"
+    )
+
+    result = run_helper("tsd-value mass", env)
+
+    assert result.stdout == "10\n"
+
+
+def test_last_repeats_latest_date_not_last_line(series_dir, env):
+    (series_dir / "mass").write_text("2026-01-05\t5\n2026-01-01\t1\n")
+
+    result = run_helper("tsd-last mass", env)
+
+    assert result.returncode == 0
+    lines = (series_dir / "mass").read_text().splitlines()
+    assert lines[-1].split()[0] == date.today().isoformat()
+    assert float(lines[-1].split()[1]) == 5
+
+
+def test_group_takes_latest_date_not_last_line(series_dir, env):
+    (series_dir / "jar-a").write_text("2026-01-05\t5\n2026-01-01\t1\n")
+
+    result = run_helper("tsd-group jar-", env)
+
+    assert result.stdout == (
+        "jar-a                       5    g   2026-01-05\n  Σ=5\n"
+    )

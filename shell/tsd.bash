@@ -261,6 +261,15 @@ _tsd_readings() {
       }' "$1"
 }
 
+# Print the latest reading in a series file as "date<TAB>value": the
+# last one recorded on the latest date, so a back-dated entry appended
+# later does not count as the latest.  The sort is stable (-s) and on
+# the date alone, so readings on the same day keep their file order.
+# A mistyped future date therefore stays the latest until corrected.
+_tsd_latest() {
+    _tsd_readings "$1" | LC_ALL=C sort -s -k1,1 | tail -1
+}
+
 # Repeat the last value in a series but for the current date.
 tsd-last() {
     local value
@@ -294,11 +303,11 @@ tsd-stats() {
       }'
 }
 
-# Retrieve the most recent value in a series, as recorded.
+# Retrieve the value of the latest reading in a series, as recorded.
 tsd-value() {
     local path last
     path=$(_tsd_series_file "$1") || return
-    last=$(_tsd_readings "$path" | tail -1)
+    last=$(_tsd_latest "$path")
     if [ -z "$last" ]; then
         printf "Series %s has no values yet.\n" "$1" >&2
         return 1
@@ -354,7 +363,7 @@ tsd-group() {
     printf "%s\n" "$names" | grep -E "^$filter" | while IFS= read -r f; do
         [ -n "$f" ] || continue
         path=$(_tsd_series_file "$f") || continue
-        last=$(_tsd_readings "$path" | tail -1)
+        last=$(_tsd_latest "$path")
         [ -n "$last" ] && printf "%s\t%s\n" "$f" "$last"
     done | awk -F '\t' -v quiet="$option" '
       {
