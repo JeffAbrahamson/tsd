@@ -108,6 +108,28 @@ class TestTSD(unittest.TestCase):
             ],
         )
 
+    def test_non_finite_values_are_refused(self):
+        """nan and inf would be written but never shown as readings."""
+        sname = "tmp/finite"
+        tsd.create_series(sname, False, False)
+        argv = sys.argv
+        try:
+            for value in ("nan", "inf", "-inf", "1e400", "weight"):
+                sys.argv = ["tsd", sname, "--", value]
+                with self.assertRaises(SystemExit) as raised:
+                    tsd.main()
+                self.assertEqual(
+                    raised.exception.code,
+                    f"tsd: not a finite number or a command: {value}",
+                )
+        finally:
+            sys.argv = argv
+        self.assertEqual(tsd.recent_data(sname, True), [])
+        self.assertEqual(
+            Path(tsd.series_name(sname, False)).read_text(encoding="utf-8"),
+            "",
+        )
+
     def test_add_point(self):
         """Test add_point()."""
         sname = "tmp/add-points"

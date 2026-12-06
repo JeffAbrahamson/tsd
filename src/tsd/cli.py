@@ -5,6 +5,7 @@
 
 import datetime
 import getopt
+import math
 import os
 import re
 import shlex
@@ -572,8 +573,14 @@ def main():
         create_series(series, options["diff"], options["verbose"])
         return
 
-    # Else add a value
-    value = float(command)
+    # Else add a value.  float() also takes nan and inf (and overflows
+    # to inf), which would be written but never read back as readings.
+    try:
+        value = float(command)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value):
+        sys.exit(f"tsd: not a finite number or a command: {command}")
     add_point(series, options["date"], value, verbose=options["verbose"])
     return
 
