@@ -14,12 +14,24 @@ import numpy as np
 
 from . import cli as tsd_cli
 from .time_to_empty import (
-    ascii_histogram,
-    fmt_days,
+    OffsetForecast,
+    add_display_arguments,
+    as_of_text,
+    censored_note,
+    offset_histogram,
+    offset_quantile_text,
+    offset_summary_text,
     read_data,
+    print_ignored_note,
+    readings_as_of,
+    result_view,
     resolve_name_via_series_dir,
     resolve_tsd_dir,
     section_header,
+    simulation_days,
+    with_ignored_note,
+    summary_table,
+    table_row,
 )
 
 
@@ -40,7 +52,8 @@ class Options:
     drop_same_day_duplicates: bool
     fractional: bool
     auto_size: bool
-    hist_min: float
+    hist_min: Optional[float]
+    as_of: date
 
 
 @dataclass
@@ -67,6 +80,8 @@ class FileResult:
     finite: np.ndarray
     censored: int
     censored_pct: float
+    last_date: Optional[date] = None
+    ignored_after: int = 0
     already_empty: bool = False
     error: Optional[str] = None
 
@@ -115,7 +130,7 @@ def parse_args() -> Options:
         "--max-days",
         type=int,
         default=3650,
-        help="Forward horizon in days (default: 3650)",
+        help="Forward horizon in days from the as-of date (default: 3650)",
     )
     mc.add_argument(
         "--seed",
@@ -147,41 +162,10 @@ def parse_args() -> Options:
     )
 
     disp = parser.add_argument_group("display")
-    disp.add_argument(
-        "--bins",
-        type=int,
-        default=24,
-        help="Target number of histogram bins (default: 24)",
-    )
-    disp.add_argument(
-        "--quantiles",
-        type=str,
-        default="0.10,0.25,0.50,0.75,0.90",
-        help=(
-            "Comma-separated quantiles to report "
-            "(default: 0.10,0.25,0.50,0.75,0.90)"
-        ),
-    )
-    disp.add_argument(
-        "--fractional",
-        action="store_true",
-        help="Display fractional days; simulations use whole-day steps",
-    )
-    disp.add_argument(
-        "--hist-min",
-        type=float,
-        default=0.0,
-        help=(
-            "Earliest day shown in histogram (default: 0); "
-            "ignored with --auto-size"
-        ),
-    )
-    disp.add_argument(
-        "--auto-size",
-        action="store_true",
-        help=(
-            "Fit histogram x-axis to where the data has mass; "
-            "overrides --hist-min"
+    add_display_arguments(
+        disp,
+        fractional_help=(
+            "Display fractional days; simulations use whole-day steps"
         ),
     )
 
@@ -255,6 +239,7 @@ def parse_args() -> Options:
         fractional=args.fractional,
         auto_size=args.auto_size,
         hist_min=args.hist_min,
+        as_of=args.as_of if args.as_of is not None else date.today(),
     )
 
 
@@ -381,6 +366,18 @@ def process_file(
         )
     except (OSError, SystemExit) as exc:
         return make_error_result(label, str(exc))
+    all_rows = rows
+    rows = readings_as_of(rows, opt.as_of)
+    ignored_after = len(all_rows) - len(rows)
+    if not rows:
+        return make_error_result(
+            label,
+            with_ignored_note(
+                f"no readings on or before {opt.as_of.isoformat()}",
+                ignored_after,
+                opt.as_of,
+            ),
+        )
 
     q_now = rows[-1][1]
     history = build_historical_rates(
@@ -412,19 +409,26 @@ def process_file(
             finite=empty,
             censored=0,
             censored_pct=0.0,
+            last_date=rows[-1][0],
+            ignored_after=ignored_after,
             already_empty=True,
         )
 
     if len(history.rates) == 0:
         return make_error_result(
-            label, "no usable non-increasing date intervals found"
+            label,
+            with_ignored_note(
+                "no usable non-increasing date intervals found",
+                ignored_after,
+                opt.as_of,
+            ),
         )
 
     hits = simulate_hitting_time(
         quantity_now=q_now,
         history=history,
         nsims=opt.nsims,
-        max_days=opt.max_days,
+        max_days=int(simulation_days(opt.max_days, rows[-1][0], opt.as_of)),
         rng=rng,
     )
     finite = hits[np.isfinite(hits)]
@@ -441,17 +445,8 @@ def process_file(
         finite=finite,
         censored=censored,
         censored_pct=100.0 * censored / len(hits),
-    )
-
-
-def quantile_text(result: FileResult, opt: Options) -> str:
-    """Return formatted quantiles for a result."""
-
-    values = np.quantile(result.finite, q=opt.quantiles)
-    return ", ".join(
-        f"{int(100 * quantile):>2d}%="
-        f"{fmt_days(float(value), opt.fractional)} d"
-        for quantile, value in zip(opt.quantiles, values)
+        last_date=rows[-1][0],
+        ignored_after=ignored_after,
     )
 
 
@@ -472,29 +467,11 @@ def print_history_summary(result: FileResult) -> None:
     )
 
 
-def print_simulation_notes(result: FileResult) -> None:
+def print_simulation_notes(view: OffsetForecast, opt: Options) -> None:
     """Print censoring notes shared by single and multi-file reports."""
 
-    if result.censored > 0:
-        print(
-            f"Note: {result.censored} simulations"
-            f" ({result.censored_pct:.1f}%) did NOT reach zero within horizon."
-        )
-
-
-def print_histogram(result: FileResult, opt: Options) -> None:
-    """Print the result histogram."""
-
-    print("\nHistogram of time-to-empty (days):")
-    print(
-        ascii_histogram(
-            result.finite,
-            bins=opt.bins,
-            hist_min=opt.hist_min,
-            auto_size=opt.auto_size,
-            fractional=opt.fractional,
-        )
-    )
+    if view.censored:
+        print(censored_note(view, opt.fractional))
 
 
 def print_single(result: FileResult, opt: Options) -> None:
@@ -511,39 +488,37 @@ def print_single(result: FileResult, opt: Options) -> None:
     )
 
     if result.already_empty:
+        print_ignored_note(result, opt)
         print(
             "Already empty (last observed value is 0); no forecast produced."
         )
         return
 
+    view = result_view(result, opt)
     print(
         f"Simulations: {opt.nsims}"
         f"  |  step=1 day"
-        f"  |  horizon={opt.max_days} days"
+        f"  |  horizon={opt.max_days} days from as-of date"
     )
-    print_simulation_notes(result)
-    if len(result.finite) == 0:
+    print(as_of_text(view))
+    print_simulation_notes(view, opt)
+    if len(view.finite) == 0:
         print(
             "No depletion expected within the chosen horizon "
             "given the historical daily rates."
         )
         return
 
-    print("Quantiles:", quantile_text(result, opt))
-    print_histogram(result, opt)
-
-    median = fmt_days(float(np.median(result.finite)), opt.fractional)
-    low = fmt_days(float(np.quantile(result.finite, 0.25)), opt.fractional)
-    high = fmt_days(float(np.quantile(result.finite, 0.75)), opt.fractional)
-    tail_summary = (
-        "with long tail"
-        if result.censored_pct > 0
-        else "finite for nearly all sims"
+    print(
+        "Quantiles:",
+        offset_quantile_text(view, opt.quantiles, opt.fractional),
     )
     print(
-        f"\nSummary: median ≈ {median} days (IQR {low}–{high}), "
-        f"{tail_summary}."
+        offset_histogram(
+            view, opt.bins, opt.hist_min, opt.auto_size, opt.fractional
+        )
     )
+    print("\n" + offset_summary_text(view, opt.fractional))
 
 
 def print_file_section(result: FileResult, opt: Options) -> None:
@@ -555,63 +530,34 @@ def print_file_section(result: FileResult, opt: Options) -> None:
         return
     print_history_summary(result)
     if result.already_empty:
+        print_ignored_note(result, opt)
         print("Already empty (last observed value is 0).\n")
         return
-    print_simulation_notes(result)
-    if len(result.finite) == 0:
+    view = result_view(result, opt)
+    print(as_of_text(view))
+    print_simulation_notes(view, opt)
+    if len(view.finite) == 0:
         print("No depletion within horizon.\n")
         return
-    print_histogram(result, opt)
+    print(
+        offset_histogram(
+            view, opt.bins, opt.hist_min, opt.auto_size, opt.fractional
+        )
+    )
     print()
 
 
 def print_summary_table(results: List[FileResult], opt: Options) -> None:
     """Print the multi-file quantile summary table."""
 
-    def sort_key(result: FileResult) -> Tuple[int, float]:
-        if result.error:
-            return (3, 0.0)
-        if result.already_empty:
-            return (2, 0.0)
-        if len(result.finite) == 0:
-            return (1, 0.0)
-        return (0, -float(np.median(result.finite)))
-
-    sorted_results = sorted(results, key=sort_key)
-    headers = [f"P{int(100 * value)}" for value in opt.quantiles]
-    name_width = max(4, max(len(result.label) for result in results))
-    value_width = 8 if opt.fractional else 6
-
-    print("\n=== Summary (sorted by median, descending) ===\n")
-    header = f"{'Name':{name_width}s}"
-    for name in headers:
-        header += f"  {name:>{value_width}s}"
-    header += f"  {'censored':>9s}"
-    print(header)
-    print("─" * len(header))
-
-    for result in sorted_results:
-        row = f"{result.label:{name_width}s}"
-        if result.error:
-            tag = "error"
-            for _ in headers:
-                row += f"  {tag:>{value_width}s}"
-                tag = ""
-        elif result.already_empty:
-            tag = "empty"
-            for _ in headers:
-                row += f"  {tag:>{value_width}s}"
-                tag = ""
-        elif len(result.finite) == 0:
-            for _ in headers:
-                row += f"  {'—':>{value_width}s}"
-        else:
-            values = np.quantile(result.finite, q=opt.quantiles)
-            for value in values:
-                formatted = fmt_days(float(value), opt.fractional)
-                row += f"  {formatted:>{value_width}s}"
-        row += f"  {result.censored_pct:>8.1f}%"
-        print(row)
+    rows = [
+        table_row(
+            result,
+            result_view(result, opt) if result.last_date else None,
+        )
+        for result in results
+    ]
+    print(summary_table(rows, opt.quantiles, opt.fractional))
 
 
 def main() -> None:
@@ -636,7 +582,7 @@ def main() -> None:
         print(
             f"Simulations: {opt.nsims}"
             f"  |  step=1 d"
-            f"  |  horizon={opt.max_days} d\n"
+            f"  |  horizon={opt.max_days} d from as-of date\n"
         )
         for result in results:
             print_file_section(result, opt)

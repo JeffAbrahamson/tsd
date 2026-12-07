@@ -46,6 +46,10 @@ series is likely to hit zero:
 - `tsd-time-to-empty` uses a state-space random-walk rate model.
 - `tsd-mc-time-to-empty` resamples historical daily consumption rates.
 
+Both count days from today (or `--as-of DATE`), not from the last reading.
+Negative days mean already empty, and each command reports the probability
+that the series has already run out. See `docs/time-to-empty.md`.
+
 If you prefer non-default `pipx` locations, `make install` accepts overrides
 such as `PIPX_HOME=...`, `PIPX_BIN_DIR=...`, and `PIPX_STATE_HOME=...`.
 

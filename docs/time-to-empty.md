@@ -144,8 +144,11 @@ $$
 T = \min\{k : Q_k \leq 0\}.
 $$
 
-The default number of simulation paths is 20,000. A path that does not reach
-zero by `--max-days` is right-censored and represented internally by
+The default number of simulation paths is 20,000. The simulation runs for
+`--max-days` plus $g$ days, where $g$ is the gap from the last reading to
+the as-of date (see
+[Counting from the as-of date](#counting-from-the-as-of-date)). A path that
+does not reach zero by then is right-censored and represented internally by
 infinity.
 
 If every historical daily rate is zero, every non-empty simulation is
@@ -414,11 +417,13 @@ $$
 T=k\delta.
 $$
 
-The number of forward steps is
+With $g$ the gap from the last reading to the as-of date (see
+[Counting from the as-of date](#counting-from-the-as-of-date)), the number
+of forward steps is
 
 $$
 \left\lceil
-\frac{\text{max-days}}{\delta}
+\frac{\text{max-days} + g}{\delta}
 \right\rceil.
 $$
 
@@ -427,18 +432,48 @@ represented internally by infinity.
 
 ## Reported distributions
 
-Both commands compute requested quantiles and histograms from finite hitting
-times only. They report the number and percentage of right-censored paths
-separately.
+### Counting from the as-of date
+
+Both models simulate forward from the date of the last reading, $d_{n-1}$.
+That is the only date at which the state is known. A forecast is usually
+viewed later, on some date $d_*$: today by default, or the date given with
+`--as-of`. Readings dated after $d_*$ are ignored, so an earlier `--as-of`
+shows the forecast as it would have been made on that date. The commands
+say how many readings they ignored. The display
+subtracts the gap
+
+$$
+g = d_* - d_{n-1}
+$$
+
+from every simulated hitting time, and shows the calendar date next to
+each quantile. A negative value means that simulated path emptied that many
+days before $d_*$. The commands report $\Pr(T \le g)$, the fraction of
+paths that are already empty on $d_*$, as its own figure. The shift does
+not change the model, only where days are counted from. The simulation
+runs for `--max-days` plus $g$ days, so the horizon, like everything else
+displayed, is counted from $d_*$. In multi-file
+mode, the summary table shows $g$ as `gap` and $\Pr(T \le g)$ as
+`P(empty)`.
+
+The histogram starts at day 0, or earlier if some paths are already empty.
+`--hist-min` overrides that.
+
+### Censored paths
+
+Quantiles are computed from all simulated paths, censored ones included.
+This makes them quantiles of the *unconditional* distribution of $T$. A
+quantile that falls among the censored paths lies beyond the horizon and is
+shown as `>N`, where $N$ is `--max-days`. The histogram shows finite
+hitting times only, and the number and percentage of censored paths are
+reported separately.
 
 The default quantiles are 10%, 25%, 50%, 75%, and 90%. The default number of
 simulation paths is 20,000, and the default forward horizon is 3,650 days.
 
 ## Backtesting the forecasts
 
-*Status: design. Nothing in this section is implemented yet. That includes
-the `--backtest` mode and the `--as-of` option and display offset described
-first.*
+*Status: design. The `--backtest` mode is not implemented yet.*
 
 This section describes how `--backtest` evaluates both commands. It asks
 one question: if we had run the forecast at some past date, how well would
@@ -447,26 +482,12 @@ written for a reader who knows distributions, CDFs, quantiles, Monte Carlo
 simulation and the bootstrap, but who has not necessarily studied survival
 analysis or forecast verification.
 
-### Forecast date and display offset
+### Forecast date
 
-Both models simulate forward from the date of the last reading, $d_{n-1}$.
-That is the only date at which the state is known. A forecast is usually
-viewed later, on some date $d_*$ (today by default, `--as-of` otherwise).
-The display therefore subtracts the gap
-
-$$
-g = d_* - d_{n-1}
-$$
-
-from every simulated hitting time and also shows the corresponding calendar
-dates. A negative value means that simulated path emptied that many days
-before $d_*$. The commands report $\Pr(T \le g)$, the probability that the
-series is already empty, as its own figure. This shift does not change the
-model, only where days are counted from.
-
-The backtest uses the same `--as-of` mechanism: a forecast "made on date
-$o$" uses only readings dated $o$ or earlier. Origins are reading dates, so
-in the backtest $g = 0$.
+The backtest uses the `--as-of` date (see
+[Counting from the as-of date](#counting-from-the-as-of-date)): a
+forecast "made on date $o$" uses only readings dated $o$ or earlier.
+Origins are reading dates, so in the backtest $g = 0$.
 
 ### Why not ordinary cross-validation or the jackknife
 
@@ -647,15 +668,9 @@ $$
 
 and censored paths, with $T^{(s)} = \infty$, count as never being $\le t$.
 
-This is the *unconditional* distribution of $T$. The commands currently
-compute their quantiles and histograms from finite hitting times only,
-which is the distribution of $T$ given that the series empties within
-`--max-days` (see [Reported distributions](#reported-distributions)).
-When no path is censored, the two are the same. When some paths are
-censored, the two differ. The display will change to the unconditional
-distribution, alongside the `--as-of` offset. A quantile that falls beyond
-the horizon will be shown as "> horizon". The backtest then evaluates
-exactly what the commands display.
+This is the *unconditional* distribution of $T$, the same one whose
+quantiles the commands display (see [Censored paths](#censored-paths)),
+so the backtest evaluates exactly what the commands report.
 
 Simulated probabilities can be exactly 0 or 1 even when the true
 probability is merely small. Every probability used in a log score is

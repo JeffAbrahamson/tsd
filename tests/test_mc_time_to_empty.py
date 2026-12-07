@@ -41,6 +41,11 @@ SAMPLE_ROWS = [
 ]
 
 
+# Pinned so that output does not depend on the day the tests run.  Explicit
+# --as-of arguments come later on the command line and take precedence.
+DEFAULT_AS_OF = ("--as-of", "2026-06-01")
+
+
 def write_temp(content: str) -> str:
     """Write *content* to a temporary file and return its path."""
 
@@ -65,6 +70,7 @@ def run_script(*args, data: str = SAMPLE_DATA) -> subprocess.CompletedProcess:
                 "tsd.mc_time_to_empty",
                 "-f",
                 path,
+                *DEFAULT_AS_OF,
                 *args,
             ],
             capture_output=True,
@@ -204,6 +210,7 @@ class TestIntegration(unittest.TestCase):
                     "-m",
                     "tsd.mc_time_to_empty",
                     *files_data.keys(),
+                    *DEFAULT_AS_OF,
                     *args,
                 ],
                 capture_output=True,
@@ -224,7 +231,138 @@ class TestIntegration(unittest.TestCase):
         self.assertIn("Current quantity = 700.00", result.stdout)
         self.assertIn("Historical days = 28", result.stdout)
         self.assertIn("Refill intervals excluded = 1", result.stdout)
-        self.assertNotIn("10%=9 d, 25%=9 d, 50%=9 d", result.stdout)
+        line = result.stdout.split("Quantiles: ", 1)[1].split("\n", 1)[0]
+        values = [
+            int(part.split("=", 1)[1].split(" d", 1)[0])
+            for part in line.split(", ")
+        ]
+        self.assertGreater(len(set(values)), 1, line)
+
+    CONSTANT_DATA = "2026-05-01 100\n2026-05-11 50\n"
+
+    def test_constant_rate_is_offset_to_the_as_of_date(self):
+        result = run_script(
+            "--seed",
+            "1",
+            "--nsims",
+            "100",
+            "--as-of",
+            "2026-05-15",
+            data=self.CONSTANT_DATA,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("(4 days earlier)", result.stdout)
+        self.assertIn("P(already empty) = 0.0%", result.stdout)
+        self.assertIn("50%=6 d (2026-05-21)", result.stdout)
+
+    def test_constant_rate_past_its_empty_date_is_already_empty(self):
+        result = run_script(
+            "--seed",
+            "1",
+            "--nsims",
+            "100",
+            "--as-of",
+            "2026-05-25",
+            data=self.CONSTANT_DATA,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("P(already empty) = 100.0%", result.stdout)
+        self.assertIn("50%=-4 d (2026-05-21)", result.stdout)
+
+    def test_all_censored_summary_shows_beyond_horizon(self):
+        result = self._run_multi(
+            {"flat": "2026-05-01 100\n2026-05-11 100\n"},
+            "--seed",
+            "1",
+            "--nsims",
+            "100",
+            "--max-days",
+            "30",
+            "--as-of",
+            "2026-05-21",
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        summary = result.stdout[result.stdout.index("=== Summary") :]
+        row = next(
+            line for line in summary.splitlines() if line.startswith("flat")
+        )
+        self.assertIn(">30", row)
+
+    def test_horizon_counts_from_the_as_of_date(self):
+        result = run_script(
+            "--seed",
+            "1",
+            "--nsims",
+            "100",
+            "--max-days",
+            "5",
+            "--as-of",
+            "2026-06-30",
+            data=self.CONSTANT_DATA,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("P(already empty) = 100.0%", result.stdout)
+        self.assertIn("50%=-40 d (2026-05-21)", result.stdout)
+
+    def test_summary_lists_never_empty_series_first(self):
+        result = self._run_multi(
+            {
+                "quick": self.CONSTANT_DATA,
+                "flat": "2026-05-01 100\n2026-05-11 100\n",
+            },
+            "--seed",
+            "1",
+            "--nsims",
+            "100",
+            "--max-days",
+            "30",
+            "--as-of",
+            "2026-05-12",
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        summary = result.stdout[result.stdout.index("=== Summary") :]
+        self.assertLess(summary.index("flat"), summary.index("quick"))
+
+    def test_readings_after_as_of_are_reported(self):
+        result = run_script(
+            "--seed",
+            "1",
+            "--nsims",
+            "100",
+            "--as-of",
+            "2026-05-12",
+            data=self.CONSTANT_DATA + "2026-05-20 10\n",
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("(1 day earlier)", result.stdout)
+        self.assertIn(
+            "Note: 1 reading dated after 2026-05-12 ignored.", result.stdout
+        )
+
+    def test_error_mentions_ignored_readings(self):
+        result = run_script(
+            "--as-of",
+            "2026-05-05",
+            data="2026-05-01 100\n2026-05-11 50\n",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "1 reading dated after 2026-05-05 ignored", result.stderr
+        )
+
+    def test_already_empty_row_shows_certain_empty(self):
+        result = self._run_multi(
+            {"zero": "2026-05-01 10\n2026-05-11 0\n"},
+            "--as-of",
+            "2026-05-12",
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        summary = result.stdout[result.stdout.index("=== Summary") :]
+        row = next(
+            line for line in summary.splitlines() if line.startswith("zero")
+        )
+        self.assertIn("100.0%", row)
+        self.assertIn("empty", row)
 
     def test_seed_makes_output_reproducible(self):
         first = run_script("--seed", "99", "--nsims", "500")
