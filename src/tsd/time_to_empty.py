@@ -1025,6 +1025,18 @@ def summary_table(
     return "\n".join(lines)
 
 
+def survival_thresholds(quantiles: np.ndarray) -> List[float]:
+    """Return the finite quantiles rounded to the nearest 10 days."""
+
+    return sorted(
+        {
+            float(round_half_up(v / 10) * 10)
+            for v in quantiles
+            if math.isfinite(v)
+        }
+    )
+
+
 def print_ignored_note(result, opt) -> None:
     """Print the ignored-readings note for either command's result."""
 
@@ -1094,9 +1106,7 @@ def print_single(result: FileResult, opt: Options) -> None:
     )
 
     quantiles = censored_quantiles(view.hits, opt.quantiles)
-    thresholds = sorted(
-        {float(round(v / 10) * 10) for v in quantiles if math.isfinite(v)}
-    )
+    thresholds = survival_thresholds(quantiles)
     if thresholds:
         probs = [
             f"P[T > {fmt_days(th, opt.fractional)} d] = "

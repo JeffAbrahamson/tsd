@@ -34,6 +34,7 @@ censored_quantiles = mod.censored_quantiles
 offset_forecast = mod.offset_forecast
 round_half_up = mod.round_half_up
 offset_date = mod.offset_date
+survival_thresholds = mod.survival_thresholds
 
 SAMPLE_DATA = """\
 2025-03-01   120
@@ -499,6 +500,21 @@ class TestRounding(unittest.TestCase):
         as_of = date(2026, 5, 12)
         self.assertEqual(offset_date(as_of, 8.5), date(2026, 5, 21))
         self.assertEqual(offset_date(as_of, 9.5), date(2026, 5, 22))
+
+
+class TestSurvivalThresholds(unittest.TestCase):
+    """Tests for ``survival_thresholds``."""
+
+    def test_halves_round_up_to_the_next_ten(self):
+        self.assertEqual(
+            survival_thresholds(np.array([25.0, 35.0, -15.0])),
+            [-10.0, 30.0, 40.0],
+        )
+
+    def test_skips_censored_quantiles_and_duplicates(self):
+        self.assertEqual(
+            survival_thresholds(np.array([11.0, 12.0, np.inf])), [10.0]
+        )
 
 
 class TestIntegration(unittest.TestCase):
