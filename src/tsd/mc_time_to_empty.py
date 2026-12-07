@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import sys
 import textwrap
@@ -18,6 +19,7 @@ from .time_to_empty import (
     add_display_arguments,
     as_of_text,
     censored_note,
+    check_display_arguments,
     offset_histogram,
     offset_quantile_text,
     offset_summary_text,
@@ -183,10 +185,15 @@ def parse_args() -> Options:
         parser.error("--nsims must be positive")
     if args.max_days <= 0:
         parser.error("--max-days must be positive")
-    if args.recency_sigma <= 0:
-        parser.error("--recency-sigma must be positive")
-    if args.recency_amplitude < 0:
-        parser.error("--recency-amplitude cannot be negative")
+    # Comparisons with NaN are always false, so "<= 0" alone would let NaN
+    # through: finiteness is checked explicitly.
+    if not math.isfinite(args.recency_sigma) or args.recency_sigma <= 0:
+        parser.error("--recency-sigma must be a positive finite number")
+    if not math.isfinite(args.recency_amplitude) or args.recency_amplitude < 0:
+        parser.error(
+            "--recency-amplitude must be a non-negative finite number"
+        )
+    check_display_arguments(parser, args)
     if args.bins <= 0:
         parser.error("--bins must be positive")
 

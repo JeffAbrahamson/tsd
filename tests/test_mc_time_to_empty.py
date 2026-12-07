@@ -376,6 +376,13 @@ class TestIntegration(unittest.TestCase):
             result.stdout,
         )
 
+    def test_non_finite_parameters_exit_with_a_message(self):
+        for option in ("--recency-sigma", "--recency-amplitude", "--hist-min"):
+            with self.subTest(option=option):
+                result = run_script(option, "nan")
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(option, result.stderr)
+
     def test_invalid_recency_parameters_exit_nonzero(self):
         self.assertNotEqual(run_script("--recency-sigma", "0").returncode, 0)
         self.assertNotEqual(

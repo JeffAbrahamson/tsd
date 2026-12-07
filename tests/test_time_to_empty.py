@@ -255,6 +255,21 @@ class TestKalmanFilter(unittest.TestCase):
         )
         self.assertAlmostEqual(state[1], 1.0, delta=0.1)
 
+    def test_no_remaining_uncertainty_keeps_the_estimate_finite(self):
+        t = np.array([0.0, 5.0, 10.0, 15.0])
+        z = np.array([100.0, 90.0, 80.0, 70.0])
+        for sigmas in ((1e-9, 0.0, 0.0), (1e-200, 1e-200, 1e-200)):
+            with self.subTest(sigmas=sigmas):
+                state, covariance = kalman_filter_random_walk_rate(
+                    t,
+                    z,
+                    sigma_r=sigmas[0],
+                    sigma_q=sigmas[1],
+                    sigma_z=sigmas[2],
+                )
+                self.assertTrue(np.all(np.isfinite(state)))
+                self.assertTrue(np.all(np.isfinite(covariance)))
+
     def test_covariance_is_symmetric_and_psd(self):
         _, covariance = self._kf([0, 5, 10, 15], [100, 96, 91, 87])
         np.testing.assert_allclose(covariance, covariance.T, atol=1e-10)
@@ -722,6 +737,66 @@ class TestIntegration(unittest.TestCase):
         self.assertNotEqual(
             run_script("--quantiles", "0.0,0.5,1.0").returncode, 0
         )
+
+    def test_non_positive_settings_exit_with_a_message(self):
+        options = ("--nsims", "--dt-forward", "--max-days", "--bins")
+        for option in options:
+            for value in ("0", "-5"):
+                with self.subTest(option=option, value=value):
+                    result = run_script(option, value)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertRegex(
+                        result.stderr, f"{option} must be (a )?positive"
+                    )
+
+    def test_non_finite_settings_exit_with_a_message(self):
+        options = (
+            "--dt-forward",
+            "--max-days",
+            "--sigma-r",
+            "--min-rate",
+            "--hist-min",
+        )
+        for option in options:
+            for value in ("nan", "inf"):
+                with self.subTest(option=option, value=value):
+                    result = run_script(option, value)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(option, result.stderr)
+
+    def test_negative_noise_exits_with_a_message(self):
+        for option in ("--sigma-r", "--sigma-q", "--sigma-z"):
+            with self.subTest(option=option):
+                result = run_script(option, "-0.1")
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(
+                    f"{option} must be a non-negative finite number",
+                    result.stderr,
+                )
+
+    def test_exact_readings_are_allowed(self):
+        result = run_script("--seed", "7", "--nsims", "100", "--sigma-z", "0")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertNotIn("nan", result.stdout)
+
+    def test_all_noise_zero_exits_with_a_message(self):
+        result = run_script(
+            "--sigma-r", "0", "--sigma-q", "0", "--sigma-z", "0"
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cannot all be zero", result.stderr)
+
+    def test_zero_process_noise_is_allowed(self):
+        result = run_script(
+            "--seed", "7", "--nsims", "100", "--sigma-r", "0", "--sigma-q", "0"
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertNotIn("nan", result.stdout)
+
+    def test_step_longer_than_horizon_exits_with_a_message(self):
+        result = run_script("--dt-forward", "10", "--max-days", "5")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--dt-forward cannot exceed --max-days", result.stderr)
 
     def test_keep_same_day_retains_duplicates(self):
         data = "2025-03-01 120\n2025-03-01 110\n2025-03-09 100\n"

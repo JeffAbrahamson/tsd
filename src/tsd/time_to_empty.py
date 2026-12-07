@@ -261,6 +261,15 @@ def add_display_arguments(
     )
 
 
+def check_display_arguments(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> None:
+    """Reject display options that would break the histogram."""
+
+    if args.hist_min is not None and not math.isfinite(args.hist_min):
+        parser.error("--hist-min must be a finite number")
+
+
 def resolve_tsd_dir() -> str:
     """Return the directory containing tsd series data."""
 
@@ -388,10 +397,39 @@ def parse_args() -> Options:
 
     try:
         quantiles = tuple(float(x) for x in args.quantiles.split(","))
-    except Exception:
-        sys.exit("Invalid --quantiles; use comma-separated floats in (0,1).")
+    except ValueError:
+        parser.error(
+            "invalid --quantiles; use comma-separated floats in (0,1)"
+        )
     if not all(0 < q < 1 for q in quantiles):
-        sys.exit("Quantiles must be in (0,1).")
+        parser.error("quantiles must be in (0,1)")
+
+    def option(name: str) -> str:
+        return "--" + name.replace("_", "-")
+
+    # Comparisons with NaN are always false, so "<= 0" alone would let NaN
+    # through: finiteness is checked explicitly.
+    for name in ("nsims", "bins"):
+        if getattr(args, name) <= 0:
+            parser.error(f"{option(name)} must be positive")
+    for name in ("dt_forward", "max_days"):
+        value = getattr(args, name)
+        if not math.isfinite(value) or value <= 0:
+            parser.error(f"{option(name)} must be a positive finite number")
+    for name in ("sigma_r", "sigma_q", "sigma_z"):
+        value = getattr(args, name)
+        if not math.isfinite(value) or value < 0:
+            parser.error(
+                f"{option(name)} must be a non-negative finite number"
+            )
+    if args.sigma_r == args.sigma_q == args.sigma_z == 0:
+        # The Kalman gain then divides by a zero innovation variance.
+        parser.error("--sigma-r, --sigma-q and --sigma-z cannot all be zero")
+    if not math.isfinite(args.min_rate):
+        parser.error("--min-rate must be a finite number")
+    check_display_arguments(parser, args)
+    if args.dt_forward > args.max_days:
+        parser.error("--dt-forward cannot exceed --max-days")
 
     multi_file_mode = bool(args.files)
     files: List[Tuple[str, str]] = []
@@ -563,6 +601,10 @@ def kalman_filter_random_walk_rate(
 
         s_scalar = float((observation @ covariance @ observation.T)[0, 0])
         s_scalar += measurement_variance
+        if s_scalar <= 0.0:
+            # With no uncertainty left there is nothing to learn from the
+            # reading, and the gain below would be 0/0.
+            continue
         gain = (covariance @ observation.T) / s_scalar
         innovation = float(z[idx]) - float((observation @ state)[0])
         state = state + gain.ravel() * innovation
