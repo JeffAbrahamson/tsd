@@ -35,6 +35,7 @@ offset_forecast = mod.offset_forecast
 round_half_up = mod.round_half_up
 offset_date = mod.offset_date
 survival_thresholds = mod.survival_thresholds
+quantile_label = mod.quantile_label
 
 SAMPLE_DATA = """\
 2025-03-01   120
@@ -517,6 +518,27 @@ class TestSurvivalThresholds(unittest.TestCase):
         )
 
 
+class TestQuantileLabel(unittest.TestCase):
+    """Tests for ``quantile_label``."""
+
+    def test_labels_are_not_truncated(self):
+        self.assertEqual(quantile_label(0.29), "29")
+        self.assertEqual(quantile_label(0.57), "57")
+        self.assertEqual(quantile_label(0.1), "10")
+
+    def test_fractional_percentages_are_kept(self):
+        self.assertEqual(quantile_label(0.995), "99.5")
+
+    def test_tiny_quantiles_avoid_scientific_notation(self):
+        self.assertEqual(quantile_label(0.000001), "0.0001")
+
+    def test_quantiles_near_one_are_not_labelled_100(self):
+        self.assertEqual(quantile_label(0.999999999999), "99.9999999999")
+
+    def test_vanishing_quantiles_are_not_labelled_zero(self):
+        self.assertEqual(quantile_label(1e-12), "1e-10")
+
+
 class TestIntegration(unittest.TestCase):
     """Integration tests for the module CLI."""
 
@@ -720,6 +742,14 @@ class TestIntegration(unittest.TestCase):
             value = part.split("=", 1)[1].split(" d", 1)[0]
             if not value.startswith(">"):
                 self.assertLessEqual(int(value), 4, line)
+
+    def test_quantile_labels_match_the_request(self):
+        result = run_script(
+            "--seed", "7", "--nsims", "200", "--quantiles", "0.29,0.57"
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("Quantiles: 29%=", result.stdout)
+        self.assertIn(", 57%=", result.stdout)
 
     def test_invalid_as_of_exits_nonzero(self):
         result = run_script("--as-of", "2025-13-01")

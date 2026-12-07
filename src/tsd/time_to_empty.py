@@ -886,6 +886,21 @@ def as_of_text(view: OffsetForecast) -> str:
     return text
 
 
+def quantile_label(quantile: float) -> str:
+    """Return a quantile as a percentage label, e.g. 0.29 -> "29".
+
+    ``int(100 * 0.29)`` is 28, because the product is 28.999999999999996.
+    Fixed-point rounding avoids that without the scientific notation
+    ``g`` formats use for tiny values.
+    """
+
+    text = f"{100 * quantile:.8f}".rstrip("0").rstrip(".")
+    if text in ("0", "100"):
+        # Rounding has reached a percentage the (0, 1) check excludes.
+        return f"{100 * quantile:.15g}"
+    return text
+
+
 def offset_quantile_text(
     view: OffsetForecast, quantiles: Tuple[float, ...], fractional: bool
 ) -> str:
@@ -899,7 +914,7 @@ def offset_quantile_text(
             text += f" d ({offset_date(view.as_of, value).isoformat()})"
         else:
             text += " d"
-        parts.append(f"{int(100 * quantile):>2d}%={text}")
+        parts.append(f"{quantile_label(quantile):>2s}%={text}")
     return ", ".join(parts)
 
 
@@ -988,11 +1003,13 @@ def summary_table(
             for value in censored_quantiles(view.hits, quantiles)
         ]
 
-    headers = [f"P{int(100 * q)}" for q in quantiles]
+    headers = [f"P{quantile_label(q)}" for q in quantiles]
     all_cells = [cells(row[1], row[2]) for row in rows]
     name_w = max(4, max(len(row[0]) for row in rows))
     val_w = max(
-        [6] + [len(cell) for row_cells in all_cells for cell in row_cells]
+        [6]
+        + [len(name) for name in headers]
+        + [len(cell) for row_cells in all_cells for cell in row_cells]
     )
 
     lines = [
