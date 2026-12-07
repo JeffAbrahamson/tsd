@@ -13,10 +13,12 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
+from . import backtest
 from . import cli as tsd_cli
 from .time_to_empty import (
     OffsetForecast,
     add_display_arguments,
+    backtest_series,
     as_of_text,
     censored_note,
     check_display_arguments,
@@ -56,6 +58,8 @@ class Options:
     auto_size: bool
     hist_min: Optional[float]
     as_of: date
+    backtest: bool = False
+    min_intervals: int = 3
 
 
 @dataclass
@@ -125,8 +129,11 @@ def parse_args() -> Options:
     mc.add_argument(
         "--nsims",
         type=int,
-        default=20000,
-        help="Number of forward simulations (default: 20000)",
+        default=None,
+        help=(
+            "Number of forward simulations "
+            "(default: 20000, or 2000 with --backtest)"
+        ),
     )
     mc.add_argument(
         "--max-days",
@@ -171,7 +178,12 @@ def parse_args() -> Options:
         ),
     )
 
+    backtest.add_backtest_arguments(parser)
+
     args = parser.parse_args()
+    args.nsims = backtest.resolve_nsims(args.nsims, args.backtest, 20000)
+    if args.min_intervals < 1:
+        parser.error("--min-intervals must be at least 1")
 
     try:
         quantiles = tuple(float(value) for value in args.quantiles.split(","))
@@ -247,6 +259,8 @@ def parse_args() -> Options:
         auto_size=args.auto_size,
         hist_min=args.hist_min,
         as_of=args.as_of if args.as_of is not None else date.today(),
+        backtest=args.backtest,
+        min_intervals=args.min_intervals,
     )
 
 
@@ -304,22 +318,40 @@ def build_historical_rates(
     return HistoricalRates(rate_array, weights, excluded_refills)
 
 
-def simulate_hitting_time(
+def simulate_paths(
     quantity_now: float,
     history: HistoricalRates,
     nsims: int,
     max_days: int,
     rng: np.random.Generator,
-) -> np.ndarray:
-    """Simulate depletion by independently resampling a historical day."""
+    record_steps: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Simulate depletion by independently resampling a historical day.
 
+    Returns the hitting times and, for each day in *record_steps*, every
+    path's quantity at the end of that day.  Callers must mask emptied
+    paths using the hitting times: an emptied path's recorded quantity is
+    not meaningful, and days after every path has emptied are left at 0.
+    """
+
+    steps = (
+        np.array([], dtype=int)
+        if record_steps is None
+        else np.asarray(record_steps, dtype=int)
+    )
+    recorded = np.zeros((len(steps), nsims), dtype=float)
+    rows_at_step: dict = {}
+    for row, step_number in enumerate(steps):
+        rows_at_step.setdefault(int(step_number), []).append(row)
     hits = np.full(nsims, np.inf, dtype=float)
     if len(history.rates) == 0 or not np.any(history.rates > 0):
-        return hits
+        recorded[:] = quantity_now
+        return hits, recorded
 
     quantity = np.full(nsims, quantity_now, dtype=float)
     active = quantity > 0
     hits[~active] = 0.0
+    recorded[rows_at_step.get(0, [])] = quantity
 
     for step in range(1, max_days + 1):
         active_indices = np.flatnonzero(active)
@@ -335,7 +367,21 @@ def simulate_hitting_time(
         newly_hit_indices = active_indices[quantity[active_indices] <= 0.0]
         hits[newly_hit_indices] = float(step)
         active[newly_hit_indices] = False
+        recorded[rows_at_step.get(step, [])] = quantity
 
+    return hits, recorded
+
+
+def simulate_hitting_time(
+    quantity_now: float,
+    history: HistoricalRates,
+    nsims: int,
+    max_days: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Simulate depletion by independently resampling a historical day."""
+
+    hits, _ = simulate_paths(quantity_now, history, nsims, max_days, rng)
     return hits
 
 
@@ -567,11 +613,51 @@ def print_summary_table(results: List[FileResult], opt: Options) -> None:
     print(summary_table(rows, opt.quantiles, opt.fractional))
 
 
+def make_forecaster(opt: Options) -> backtest.Forecaster:
+    """Return this model's forecast function for the backtest."""
+
+    def forecast(rows, leads, rng):
+        history = build_historical_rates(
+            rows,
+            recency_sigma=opt.recency_sigma,
+            recency_amplitude=opt.recency_amplitude,
+        )
+        hits, recorded = simulate_paths(
+            quantity_now=rows[-1][1],
+            history=history,
+            nsims=opt.nsims,
+            max_days=opt.max_days,
+            rng=rng,
+            record_steps=leads,
+        )
+        emptied = hits[None, :] <= leads[:, None]
+        readings = np.where(emptied, 0.0, np.maximum(recorded, 0.0))
+        return backtest.Forecast(hits=hits, readings=readings)
+
+    return forecast
+
+
 def main() -> None:
     """Run the empirical forecast CLI."""
 
     opt = parse_args()
     rng = np.random.default_rng(opt.seed)
+
+    if opt.backtest:
+        sys.exit(
+            backtest.run_cli(
+                backtest_series(opt),
+                lambda: make_forecaster(opt),
+                "empirical daily-rate bootstrap",
+                opt.min_intervals,
+                opt.max_days,
+                rng,
+                f"Backtest model: recency sigma={opt.recency_sigma:.1f} d"
+                f"  amplitude={opt.recency_amplitude:.2f}"
+                f"  |  simulations={opt.nsims}  step=1 d"
+                f"  horizon={opt.max_days} d",
+            )
+        )
     results = [
         process_file(label, path, opt, rng) for label, path in opt.files
     ]

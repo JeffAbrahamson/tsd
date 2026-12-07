@@ -13,6 +13,7 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
+from . import backtest
 from . import cli as tsd_cli
 
 DATE_FMT = "%Y-%m-%d"
@@ -41,6 +42,8 @@ class Options:
     auto_size: bool
     hist_min: Optional[float]
     as_of: date
+    backtest: bool = False
+    min_intervals: int = 3
 
 
 @dataclass
@@ -268,6 +271,23 @@ def check_display_arguments(
 
     if args.hist_min is not None and not math.isfinite(args.hist_min):
         parser.error("--hist-min must be a finite number")
+    if getattr(args, "backtest", False):
+        used = [
+            "--" + dest.replace("_", "-")
+            for dest in (
+                "bins",
+                "quantiles",
+                "fractional",
+                "hist_min",
+                "auto_size",
+            )
+            if getattr(args, dest) != parser.get_default(dest)
+        ]
+        if used:
+            parser.error(
+                f"{', '.join(used)} only affect the forecast display, "
+                "not --backtest"
+            )
 
 
 def resolve_tsd_dir() -> str:
@@ -354,8 +374,11 @@ def parse_args() -> Options:
     mc.add_argument(
         "--nsims",
         type=int,
-        default=20000,
-        help="Number of forward simulations (default: 20000)",
+        default=None,
+        help=(
+            "Number of forward simulations "
+            "(default: 20000, or 2000 with --backtest)"
+        ),
     )
     mc.add_argument(
         "--dt-forward",
@@ -393,7 +416,20 @@ def parse_args() -> Options:
     disp = parser.add_argument_group("display")
     add_display_arguments(disp)
 
+    backtest.add_backtest_arguments(parser)
+
     args = parser.parse_args()
+    args.nsims = backtest.resolve_nsims(args.nsims, args.backtest, 20000)
+    if args.min_intervals < 1:
+        parser.error("--min-intervals must be at least 1")
+    steps_per_day = 1.0 / args.dt_forward if args.dt_forward > 0 else 0.0
+    if (
+        args.backtest
+        and math.isfinite(steps_per_day)
+        and float(round(steps_per_day)) != steps_per_day
+    ):
+        # Readings fall on whole days, which must also be simulation steps.
+        parser.error("with --backtest, --dt-forward must divide one day")
 
     try:
         quantiles = tuple(float(x) for x in args.quantiles.split(","))
@@ -485,6 +521,8 @@ def parse_args() -> Options:
         auto_size=args.auto_size,
         hist_min=args.hist_min,
         as_of=args.as_of if args.as_of is not None else date.today(),
+        backtest=args.backtest,
+        min_intervals=args.min_intervals,
     )
 
 
@@ -618,7 +656,7 @@ def kalman_filter_random_walk_rate(
     return state, covariance
 
 
-def simulate_hitting_time(
+def simulate_paths(
     x_mean: np.ndarray,
     P: np.ndarray,
     nsims: int,
@@ -629,8 +667,25 @@ def simulate_hitting_time(
     rng: np.random.Generator,
     allow_negative_rate: bool,
     min_rate: float,
-) -> np.ndarray:
-    """Simulate depletion times in days for a random-walk rate model."""
+    record_steps: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Simulate depletion times in days for a random-walk rate model.
+
+    Also returns, for each step number in *record_steps*, every path's
+    quantity after that step.  Callers must mask emptied paths using the
+    hitting times: an emptied path's recorded quantity is not meaningful,
+    and steps after every path has emptied are left at 0.
+    """
+
+    steps = (
+        np.array([], dtype=int)
+        if record_steps is None
+        else np.asarray(record_steps, dtype=int)
+    )
+    recorded = np.zeros((len(steps), nsims), dtype=float)
+    rows_at_step: dict = {}
+    for row, step_number in enumerate(steps):
+        rows_at_step.setdefault(int(step_number), []).append(row)
 
     try:
         cholesky = np.linalg.cholesky(P)
@@ -647,6 +702,7 @@ def simulate_hitting_time(
 
     hits = np.full(nsims, np.inf, dtype=float)
     active = np.ones(nsims, dtype=bool)
+    recorded[rows_at_step.get(0, [])] = quantity
 
     sqrt_dt = math.sqrt(dt_forward)
     n_steps = math.ceil(max_days / dt_forward)
@@ -666,7 +722,37 @@ def simulate_hitting_time(
         newly_hit = active & (quantity <= 0.0)
         hits[newly_hit] = step * dt_forward
         active &= ~newly_hit
+        recorded[rows_at_step.get(step, [])] = quantity
 
+    return hits, recorded
+
+
+def simulate_hitting_time(
+    x_mean: np.ndarray,
+    P: np.ndarray,
+    nsims: int,
+    sigma_r: float,
+    sigma_q: float,
+    dt_forward: float,
+    max_days: float,
+    rng: np.random.Generator,
+    allow_negative_rate: bool,
+    min_rate: float,
+) -> np.ndarray:
+    """Simulate depletion times in days for a random-walk rate model."""
+
+    hits, _ = simulate_paths(
+        x_mean,
+        P,
+        nsims,
+        sigma_r,
+        sigma_q,
+        dt_forward,
+        max_days,
+        rng,
+        allow_negative_rate,
+        min_rate,
+    )
     return hits
 
 
@@ -1191,11 +1277,121 @@ def print_summary_table(results: List[FileResult], opt: Options) -> None:
     print(summary_table(rows, opt.quantiles, opt.fractional))
 
 
+def load_rows(
+    path: str, opt
+) -> Tuple[Optional[List[Tuple[date, float]]], Optional[str], str]:
+    """Read a series up to the as-of date.
+
+    Returns the rows, an error message if there are none, and a note on
+    readings dated after the as-of date.
+    """
+
+    try:
+        rows = read_data(
+            path, drop_same_day_duplicates=opt.drop_same_day_duplicates
+        )
+    except (OSError, SystemExit) as exc:
+        return None, str(exc), ""
+    kept = readings_as_of(rows, opt.as_of)
+    ignored = len(rows) - len(kept)
+    if not kept:
+        return (
+            None,
+            with_ignored_note(
+                f"no readings on or before {opt.as_of.isoformat()}",
+                ignored,
+                opt.as_of,
+            ),
+            "",
+        )
+    return kept, None, ignored_note(ignored, opt.as_of)
+
+
+def backtest_series(
+    opt,
+) -> List[Tuple[str, Optional[list], Optional[str], str]]:
+    """Load every requested series for a backtest."""
+
+    series = []
+    for label, path in opt.files:
+        rows, error, note = load_rows(path, opt)
+        series.append((label, rows, error, note))
+    for name in opt.not_found:
+        series.append((name, None, f"no series matching {name!r} found", ""))
+    return series
+
+
+def make_forecaster(opt: Options) -> "backtest.Forecaster":
+    """Return this model's forecast function for the backtest."""
+
+    # The backtest forecasts from each origin twice (see run_backtest), and
+    # refitting the filter is the costly part, so fits are kept by origin.
+    fits: dict = {}
+
+    def fit(rows):
+        key = (len(rows), rows[-1])
+        if key not in fits:
+            t_days, q_obs = compute_time_axis(rows)
+            state, covariance = kalman_filter_random_walk_rate(
+                t_days,
+                consumption_only_quantities(q_obs),
+                sigma_r=opt.sigma_r,
+                sigma_q=opt.sigma_q,
+                sigma_z=opt.sigma_z,
+            )
+            state[0] = q_obs[-1]
+            fits[key] = (state, covariance)
+        state, covariance = fits[key]
+        return state.copy(), covariance.copy()
+
+    def forecast(rows, leads, rng):
+        state, covariance = fit(rows)
+        steps = np.round(leads / opt.dt_forward).astype(int)
+        hits, recorded = simulate_paths(
+            x_mean=state,
+            P=covariance,
+            nsims=opt.nsims,
+            sigma_r=opt.sigma_r,
+            sigma_q=opt.sigma_q,
+            dt_forward=opt.dt_forward,
+            max_days=opt.max_days,
+            rng=rng,
+            allow_negative_rate=opt.allow_negative_rate,
+            min_rate=opt.min_rate,
+            record_steps=steps,
+        )
+        # The model observes readings with noise; a path that has emptied
+        # reads exactly 0 (see "Turning a forecast into a CDF").
+        noise = rng.normal(0.0, opt.sigma_z, size=recorded.shape)
+        emptied = hits[None, :] <= (steps * opt.dt_forward)[:, None]
+        readings = np.where(emptied, 0.0, np.maximum(recorded + noise, 0.0))
+        hits[hits > opt.max_days] = np.inf
+        return backtest.Forecast(hits=hits, readings=readings)
+
+    return forecast
+
+
 def main() -> None:
     """Run the forecast CLI."""
 
     opt = parse_args()
     rng = np.random.default_rng(opt.seed)
+
+    if opt.backtest:
+        sys.exit(
+            backtest.run_cli(
+                backtest_series(opt),
+                lambda: make_forecaster(opt),
+                "state-space RW rate",
+                opt.min_intervals,
+                opt.max_days,
+                rng,
+                f"Backtest model: sigma_r={opt.sigma_r:.3f}"
+                f"  sigma_q={opt.sigma_q:.3f}  sigma_z={opt.sigma_z:.3f}"
+                f"  |  simulations={opt.nsims}  step={opt.dt_forward} d"
+                f"  horizon={opt.max_days} d",
+            )
+        )
 
     results: List[FileResult] = []
     for label, path in opt.files:

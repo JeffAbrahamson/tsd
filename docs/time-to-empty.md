@@ -473,14 +473,46 @@ simulation paths is 20,000, and the default forward horizon is 3,650 days.
 
 ## Backtesting the forecasts
 
-*Status: design. The `--backtest` mode is not implemented yet.*
-
 This section describes how `--backtest` evaluates both commands. It asks
 one question: if we had run the forecast at some past date, how well would
 its predicted distribution have matched what actually happened? It is
 written for a reader who knows distributions, CDFs, quantiles, Monte Carlo
 simulation and the bootstrap, but who has not necessarily studied survival
 analysis or forecast verification.
+
+Two parts of the design below are not implemented yet: the paired
+comparison of the two commands on the same origins, and the check of
+`tsd-time-to-empty` on data generated from its own assumptions.
+
+### Running a backtest
+
+```bash
+tsd-time-to-empty --backtest toothpaste
+tsd-mc-time-to-empty --backtest toothpaste coffee flour
+```
+
+Model options such as `--sigma-r` or `--recency-sigma` apply as usual, so
+the same command compares settings. With `--backtest`, `--nsims` defaults
+to 2,000 rather than 20,000, because every origin needs its own forecast.
+`--min-intervals` (default 3) sets how much history an origin needs, and
+`--as-of` limits the data to readings up to that date; the report says
+how many later readings it ignored. The display options (`--bins`,
+`--quantiles`, `--fractional`, `--hist-min`, `--auto-size`) do not apply
+to a backtest and are rejected with `--backtest`.
+
+For each series, the report gives:
+
+- the number of origins, how many have run out since, and the bootstrap
+  block length;
+- for the time to empty: the mean log score and mean PIT with bootstrap
+  intervals, the coverage of the 50% and 80% intervals, and PIT
+  histograms for all origins and for those that have run out;
+- for the quantity at later readings: CRPS, mean PIT and coverage by lead
+  time.
+
+With a single series, a line per origin follows, showing the forecast
+median and 80% interval, the interval in which the series ran out, and
+the scores. With several series, a pooled calibration summary comes last.
 
 ### Forecast date
 
@@ -511,7 +543,9 @@ earlier readings to fit the model: by default, at least three usable
 intervals. The minimum can be changed but never below one, because
 `tsd-mc-time-to-empty` cannot forecast without a usable interval. Origins
 whose reading is $\le 0$ are skipped, because the commands report "already
-empty" and make no forecast. The jackknife and
+empty" and make no forecast. So is a reading followed by another on the
+same day: the later reading supersedes it, and forecasts in whole days
+could not anticipate it. The jackknife and
 bootstrap return later, in
 [Uncertainty in the summary scores](#uncertainty-in-the-summary-scores).
 
@@ -621,6 +655,14 @@ noticed, and the reading before a refill is prompted by low stock. Both
 effects are probably small, but they slightly distort where $T$ falls
 within $(a, b]$.
 
+For `tsd-time-to-empty` there is a further mismatch. Its forecast counts
+the series as empty when the true quantity reaches zero, but under its
+own observation noise $\sigma_z$ a reading of 0 can arrive while the true
+quantity is still a little above zero. For a series used slowly, with a
+daily rate comparable to $\sigma_z$, this pushes its hitting-time PIT
+towards 0, as if it ran out earlier than forecast, even when the model is
+right.
+
 ### Why refills must not be treated as censoring
 
 Without the no-refill series, a refill would end the observation with
@@ -656,17 +698,21 @@ The backtest uses two families of score:
 
 Each model produces a set of simulated paths. For any future day $h$, the
 quantities $Q^{(1)}_h, \dots, Q^{(N)}_h$ along those paths form an empirical
-predictive distribution. A path that has already emptied counts as
-$Q \le 0$. Both simulators currently return only hitting times. To support
-quantity scores, they also need to record $Q$ at the lead times being
-scored. The simulated hitting times $T^{(1)}, \dots, T^{(N)}$ do the same
-for $T$. Their empirical CDF is
+predictive distribution. A path that has already emptied counts as $Q \le 0$.
+Both simulators record $Q$ at the lead times being scored, so each lead time is
+a simulation step: with `--backtest`, `--dt-forward` must divide one day. The
+simulated hitting times $T^{(1)}, \dots, T^{(N)}$ do the same for $T$. Their
+empirical CDF is
 
 $$
 \widehat{F}(t) = \frac{1}{N}\#\{s : T^{(s)} \le t\},
 $$
 
 and censored paths, with $T^{(s)} = \infty$, count as never being $\le t$.
+Beyond the horizon, $\widehat{F}$ is only known to lie between its value
+at the horizon and 1, since the forecast does not say when its censored
+paths would have emptied. An outcome that reaches past the horizon is
+scored with that wider bracket.
 
 This is the *unconditional* distribution of $T$, the same one whose
 quantiles the commands display (see [Censored paths](#censored-paths)),
@@ -832,6 +878,21 @@ zero instead would make whether a long-lead reading is scored depend on
 the outcome. Only slow-consumption periods would reach long lead times, so
 even calibrated forecasts would look too pessimistic at long range.
 
+Readings more than twice the typical time to empty after the origin are not
+scored, however. By then almost every forecast path and almost every no-refill
+reading is at zero. Such readings say little about forecast quality, but in a
+long series they would far outnumber the others and dominate the averages. The
+cut-off is a single number for each series, taken from the forecasts and not
+from any outcome, so it does not select readings by what happened. A first pass
+makes the forecasts without recording any readings, to fix the cut-off before
+any reading is scored. The typical time to empty is the median, over origins,
+of the forecast median, with medians beyond the horizon counted as the
+largest. When it is itself beyond the horizon, every reading within the
+horizon is scored and the bootstrap uses a single block. To bound the
+cost, at most 200 readings per origin are scored. When there are more,
+an evenly spaced selection by lead time is scored; it does not depend on
+the outcome either.
+
 ### Origins are not independent
 
 Neighbouring origins usually share the same outcome. Their scores and PIT
@@ -851,13 +912,15 @@ for such series.
 To put an interval on a mean score, or on the difference between two
 models' mean scores, the backtest uses a **moving-block bootstrap** over
 time. It resamples runs of consecutive origins. Origins are irregularly
-spaced, so blocks are defined by calendar span: at least the typical time
-to empty. Each block then contains most of the
-correlation between the origins in it. Leaving out one block at a time
-(the jackknife, applied to blocks) is a reasonable alternative, and it
-shows whether the result depends on a single period.
+spaced, so blocks are defined by calendar span: a block is every origin
+within the typical time to empty of a randomly chosen origin. Blocks are
+drawn until the resample is as large as the data, and the 2.5% and 97.5%
+points of 1,000 resampled means give a 95% interval. Each block then
+contains most of the correlation between the origins in it. Leaving out
+one block at a time (the jackknife, applied to blocks) is a reasonable
+alternative, and it shows whether the result depends on a single period.
 
-Both methods need many blocks. A series spanning only two or three typical
+Both methods need many blocks. A series spanning fewer than five typical
 times to empty does not have enough. Its intervals are unreliable and are
 reported as such.
 
@@ -887,18 +950,26 @@ first version.
 The backtest machinery is tested with an *oracle* forecaster. It
 generates synthetic series from known parameters and forecasts by
 simulating the true process exactly, starting from the true quantity at
-the origin. Its readings are neither rounded nor noisy, and its quantity
-stays at 0 once it gets there. Otherwise the observed interval would not
-be exactly the interval around the true $T$, and even a perfect forecaster
-would look slightly biased. Under those conditions, the oracle's pooled
+the origin. Its consumption comes in whole units, so its readings are
+exact even though readings are treated as rounded, and they carry no
+noise. Its quantity stays at 0 once it gets there, and each series runs
+to a fixed end date rather than stopping when it runs out. Otherwise the
+observed interval would not be exactly the interval around the true $T$,
+or the end of the data would depend on the outcome, and even a perfect
+forecaster would look biased. Under those conditions, the oracle's pooled
 PIT histogram must be uniform and its coverage nominal, within sampling
 error. Any deviation is a bug in the backtest. Rounding and noise belong
 in the model-on-own-data check that follows, which already allows a
 tolerance.
 
 Each model is then checked separately on long synthetic series generated
-from its own assumptions, with an explicit tolerance. Neither model is
-exactly calibrated even on its own data:
+from its own assumptions, with an explicit tolerance. So far only
+`tsd-mc-time-to-empty` has this check: with a reading every day, its
+historical rates are real days' consumption. Even then, ignoring the error
+in its estimated rate distribution widens the real spread by roughly
+$\sqrt{1 + \text{days left} / \text{days of history}}$, so the check uses
+long histories and expects 80% intervals to cover somewhat less than 80%.
+Neither model is exactly calibrated even on its own data:
 
 - Both ignore the uncertainty in their estimated parameters, so both are
   somewhat overconfident on short histories.
@@ -914,9 +985,11 @@ before and after the origin, and unresolved outcomes.
 
 A further synthetic test adds refills to the oracle's consumption, using a
 rule driven by the stock level (refill when below a threshold), as in real
-use. In the first run, nothing is consumed between the reading before a
-refill and the reading after it, and the two readings are on different
-dates so neither is dropped as a same-day duplicate. Under that
-condition, the no-refill series is exact, and calibration must match that
-of the same series without refills. A second run, with consumption during
-the refill interval, must show the expected late bias and no more.
+use. In the first run, the reading before a refill and the reading after
+it are taken on the same day, with nothing used in between. (The commands
+keep both only with `--keep-same-day`.) Under that condition the no-refill
+series is exact, and calibration must match that of the same series
+without refills. With a day or more between the two readings, the
+no-refill series misses that interval's consumption whatever is done. A
+second run, with the refill reading four days later, must show the
+expected late bias.

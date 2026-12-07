@@ -81,14 +81,15 @@ _tsd_time_to_empty() {
                         --nsims --dt-forward --max-days --seed
                         --allow-negative-rate --min-rate
                         --as-of --bins --quantiles --fractional --hist-min
-                        --auto-size"
+                        --auto-size --backtest --min-intervals"
             COMPREPLY=( $(compgen -W "$opts" -- "$cur") )
             ;;
         *)
             case "$prev" in
                 -f|--file) COMPREPLY=( $(compgen -f -- "$cur") ) ;;
                 --as-of|--sigma-r|--sigma-q|--sigma-z|--nsims|--dt-forward|\
-                --max-days|--seed|--min-rate|--bins|--quantiles|--hist-min) ;;
+                --max-days|--seed|--min-rate|--bins|--quantiles|--hist-min|\
+                --min-intervals) ;;
                 *)         COMPREPLY=( $(compgen -W "$(_tsd_series_names)" -- "$cur") ) ;;
             esac
             ;;
@@ -107,14 +108,15 @@ _tsd_mc_time_to_empty() {
                         --nsims --max-days --seed
                         --recency-sigma --recency-amplitude
                         --as-of --bins --quantiles --fractional --hist-min
-                        --auto-size"
+                        --auto-size --backtest --min-intervals"
             COMPREPLY=( $(compgen -W "$opts" -- "$cur") )
             ;;
         *)
             case "$prev" in
                 -f|--file) COMPREPLY=( $(compgen -f -- "$cur") ) ;;
                 --as-of|--nsims|--max-days|--seed|--recency-sigma|\
-                --recency-amplitude|--bins|--quantiles|--hist-min) ;;
+                --recency-amplitude|--bins|--quantiles|--hist-min|\
+                --min-intervals) ;;
                 *)         COMPREPLY=( $(compgen -W "$(_tsd_series_names)" -- "$cur") ) ;;
             esac
             ;;
