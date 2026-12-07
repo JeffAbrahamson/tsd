@@ -804,6 +804,21 @@ class TestIntegration(unittest.TestCase):
         )
         self.assertEqual(row.split()[1], "10")
 
+    def test_multi_file_unreadable_series_does_not_stop_the_others(self):
+        result = self._run_multi(
+            {"alpha": SAMPLE_DATA, "blank": "# nothing yet\n"},
+            "--seed",
+            "42",
+            "--nsims",
+            "200",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("── alpha", result.stdout)
+        self.assertIn("ERROR: No valid rows found.", result.stdout)
+        summary = result.stdout[result.stdout.index("=== Summary") :]
+        self.assertIn("alpha", summary)
+        self.assertIn("error", summary)
+
     def test_multi_file_without_tsd_dir_uses_default_config_path(self):
         with tempfile.TemporaryDirectory() as tmp_home:
             env = cli_env({"HOME": tmp_home})

@@ -657,7 +657,7 @@ def process_file(
         rows = read_data(
             path, drop_same_day_duplicates=opt.drop_same_day_duplicates
         )
-    except OSError as exc:
+    except (OSError, SystemExit) as exc:
         return make_error_result(label, str(exc))
     all_rows = rows
     rows = readings_as_of(rows, opt.as_of)
